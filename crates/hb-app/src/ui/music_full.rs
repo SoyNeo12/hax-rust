@@ -24,7 +24,7 @@ thread_local! { static ICONS: OnceCell<Texture2D> = const { OnceCell::new() }; }
 fn icon(glyph: Icon, cx: f32, cy: f32, size: f32, tint: Color) {
     ICONS.with(|slot| {
         let atlas = slot.get_or_init(|| {
-            paint::rasterize_svg(include_str!("../../assets/icons/music-transport.svg"))
+            paint::rasterize_svg(include_str!("../../images/icons/music-transport.svg"))
         });
         draw_texture_ex(
             atlas,

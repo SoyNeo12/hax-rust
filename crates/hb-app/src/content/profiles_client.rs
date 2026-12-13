@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use super::local_storage as storage;
 use super::profiles::{PandaProfile, PandaStats};
 
-pub const DEFAULT_SERVER: &str = "https://panda-sync2.samuelguedespro12.workers.dev";
+pub const DEFAULT_SERVER: &str = "https://panda-sync2.neitoneo22.workers.dev";
 
 #[derive(Clone, Debug, Default)]
 pub struct ProfileSnapshot {

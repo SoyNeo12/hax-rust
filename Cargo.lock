@@ -942,7 +942,7 @@ dependencies = [
 
 [[package]]
 name = "hb-app"
-version = "1.4.3"
+version = "1.0.0"
 dependencies = [
  "base64",
  "ffmpeg-next",
@@ -969,7 +969,7 @@ dependencies = [
 
 [[package]]
 name = "hb-core"
-version = "1.4.3"
+version = "1.0.0"
 dependencies = [
  "json5",
  "libm",
@@ -979,7 +979,7 @@ dependencies = [
 
 [[package]]
 name = "hb-net"
-version = "1.4.3"
+version = "1.0.0"
 dependencies = [
  "base64",
  "getrandom 0.2.17",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "hb-proto"
-version = "1.4.3"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "hb-core",

@@ -11,15 +11,15 @@ const COLS: u32 = BALL_COLUMNS;
 static BALL: OnceLock<Texture2D> = OnceLock::new();
 static AURAS: OnceLock<Vec<OnceLock<Option<Texture2D>>>> = OnceLock::new();
 
-static AURA_DRAGON: &[u8] = include_bytes!("../../../../../assets/esfera-del-dragon.png");
-static AURA_PISTOLA: &[u8] = include_bytes!("../../../../../assets/pistola-sm.png");
-static AURA_ILLUMINATI: &[u8] = include_bytes!("../../../../../assets/illuminati-sm.png");
-static AURA_POKEBOLA: &[u8] = include_bytes!("../../../../../assets/pokebola-sm.png");
-static AURA_RINNE: &[u8] = include_bytes!("../../../../../assets/rinne-sharingan-xs.png");
-static AURA_PACMAN: &[u8] = include_bytes!("../../../../../assets/pacman.png");
-static AURA_ALIEN: &[u8] = include_bytes!("../../../../../assets/alien-monster.png");
-static AURA_DISCO: &[u8] = include_bytes!("../../../../../assets/disco-optico.png");
-static AURA_RADIACION: &[u8] = include_bytes!("../../../../../assets/simbolo-radiacion.png");
+static AURA_DRAGON: &[u8] = include_bytes!("../../images/esfera-del-dragon.png");
+static AURA_PISTOLA: &[u8] = include_bytes!("../../images/pistola-sm.png");
+static AURA_ILLUMINATI: &[u8] = include_bytes!("../../images/illuminati-sm.png");
+static AURA_POKEBOLA: &[u8] = include_bytes!("../../images/pokebola-sm.png");
+static AURA_RINNE: &[u8] = include_bytes!("../../images/rinne-sharingan-xs.png");
+static AURA_PACMAN: &[u8] = include_bytes!("../../images/pacman.png");
+static AURA_ALIEN: &[u8] = include_bytes!("../../images/alien-monster.png");
+static AURA_DISCO: &[u8] = include_bytes!("../../images/disco-optico.png");
+static AURA_RADIACION: &[u8] = include_bytes!("../../images/simbolo-radiacion.png");
 
 fn panel_planes() -> Vec<Vec3> {
     let mut axes = Vec::with_capacity(12);
@@ -105,7 +105,7 @@ pub(crate) fn ball_atlas_pixels() -> RgbaImage {
 }
 
 pub(crate) fn typing_bytes() -> &'static [u8] {
-    include_bytes!("../../assets/field/typing.png")
+    include_bytes!("../../images/field/typing.png")
 }
 
 pub fn ball_texture() -> &'static Texture2D {
@@ -121,7 +121,7 @@ pub fn typing() -> &'static Texture2D {
     static T: OnceLock<Texture2D> = OnceLock::new();
     T.get_or_init(|| {
         Texture2D::from_file_with_format(
-            include_bytes!("../../assets/field/typing.png"),
+            include_bytes!("../../images/field/typing.png"),
             Some(ImageFormat::Png),
         )
     })

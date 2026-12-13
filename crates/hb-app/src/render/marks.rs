@@ -29,9 +29,9 @@ impl Style {
     }
     fn texture(self) -> Texture2D {
         let bytes: &[u8] = match self {
-            Self::Ice => include_bytes!("../../assets/field/stain-ice.png"),
-            Self::Sand => include_bytes!("../../assets/field/stain-sand.png"),
-            Self::Dirt => include_bytes!("../../assets/field/stain-dirt.png"),
+            Self::Ice => include_bytes!("../../images/field/stain-ice.png"),
+            Self::Sand => include_bytes!("../../images/field/stain-sand.png"),
+            Self::Dirt => include_bytes!("../../images/field/stain-dirt.png"),
             Self::None => unreachable!(),
         };
         Texture2D::from_file_with_format(bytes, Some(ImageFormat::Png))

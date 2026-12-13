@@ -3,9 +3,9 @@ use macroquad::miniquad::TextureWrap;
 use macroquad::prelude::*;
 use std::sync::OnceLock;
 
-const GRASS: &[u8] = include_bytes!("../../assets/field/grass.png");
-const CONCRETE: &[u8] = include_bytes!("../../assets/field/concrete.png");
-const CONCRETE_SURROUND: &[u8] = include_bytes!("../../assets/field/concrete2.png");
+const GRASS: &[u8] = include_bytes!("../../images/field/grass.png");
+const CONCRETE: &[u8] = include_bytes!("../../images/field/concrete.png");
+const CONCRETE_SURROUND: &[u8] = include_bytes!("../../images/field/concrete2.png");
 
 pub(crate) fn tile_bytes(kind: BackgroundKind) -> Option<&'static [u8]> {
     match kind {
@@ -32,7 +32,7 @@ pub fn tile(kind: BackgroundKind) -> Option<&'static Texture2D> {
 
 pub fn hockey_surround() -> &'static Texture2D {
     static SLOT: OnceLock<Texture2D> = OnceLock::new();
-    load_tile(&SLOT, include_bytes!("../../assets/field/concrete2.png"))
+    load_tile(&SLOT, include_bytes!("../../images/field/concrete2.png"))
 }
 fn load_tile(slot: &'static OnceLock<Texture2D>, bytes: &[u8]) -> &'static Texture2D {
     slot.get_or_init(|| {

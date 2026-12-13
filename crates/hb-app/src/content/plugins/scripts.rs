@@ -25,7 +25,7 @@ impl Default for ScriptDoc {
     }
 }
 
-pub const GOAL_EXAMPLE: &str = include_str!("../../../../../docs/examples/contador-de-goles.js");
+pub const GOAL_EXAMPLE: &str = include_str!("contador-de-goles.js");
 
 impl ScriptDoc {
 

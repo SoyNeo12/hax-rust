@@ -124,12 +124,12 @@ pub static EMOJI_KEYS: &[u32] = &[
 ];
 #[rustfmt::skip]
 pub static EMOJI_PAGES: &[&[u8]] = &[
-    include_bytes!("../../assets/emoji/pages/emoji-0.png"),
-    include_bytes!("../../assets/emoji/pages/emoji-1.png"),
-    include_bytes!("../../assets/emoji/pages/emoji-2.png"),
-    include_bytes!("../../assets/emoji/pages/emoji-3.png"),
-    include_bytes!("../../assets/emoji/pages/emoji-4.png"),
-    include_bytes!("../../assets/emoji/pages/emoji-5.png"),
+    include_bytes!("../../images/emoji/pages/emoji-0.png"),
+    include_bytes!("../../images/emoji/pages/emoji-1.png"),
+    include_bytes!("../../images/emoji/pages/emoji-2.png"),
+    include_bytes!("../../images/emoji/pages/emoji-3.png"),
+    include_bytes!("../../images/emoji/pages/emoji-4.png"),
+    include_bytes!("../../images/emoji/pages/emoji-5.png"),
 ];
 
 #[rustfmt::skip]
@@ -158,5 +158,5 @@ pub static FLAG_KEYS: &[u32] = &[
 ];
 #[rustfmt::skip]
 pub static FLAG_PAGES: &[&[u8]] = &[
-    include_bytes!("../../assets/emoji/pages/flag-0.png"),
+    include_bytes!("../../images/emoji/pages/flag-0.png"),
 ];

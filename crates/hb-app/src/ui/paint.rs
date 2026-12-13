@@ -8,15 +8,15 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use super::emoji_data::{self, flag_sprite, sprite_for, EMOJI_PAGES, FLAG_PAGES};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-pub const REGULAR_FONT: &[u8] = include_bytes!("../../assets/OpenSans-Regular.ttf");
-pub const SEMIBOLD_FONT: &[u8] = include_bytes!("../../assets/OpenSans-SemiBold.ttf");
-pub const BOLD_FONT: &[u8] = include_bytes!("../../assets/OpenSans-Bold.ttf");
-pub const FONTELLO_FONT: &[u8] = include_bytes!("../../assets/fontello.ttf");
+pub const REGULAR_FONT: &[u8] = include_bytes!("../../fonts/OpenSans-Regular.ttf");
+pub const SEMIBOLD_FONT: &[u8] = include_bytes!("../../fonts/OpenSans-SemiBold.ttf");
+pub const BOLD_FONT: &[u8] = include_bytes!("../../fonts/OpenSans-Bold.ttf");
+pub const FONTELLO_FONT: &[u8] = include_bytes!("../../fonts/fontello.ttf");
 
-pub const EMOJI_FONT: &[u8] = include_bytes!("../../assets/NotoEmoji.ttf");
+pub const EMOJI_FONT: &[u8] = include_bytes!("../../fonts/NotoEmoji.ttf");
 
-pub const SYMBOL_FONT: &[u8] = include_bytes!("../../assets/NotoSansMono-Regular.ttf");
-pub const FLAGS_PNG: &[u8] = include_bytes!("../../assets/flags.png");
+pub const SYMBOL_FONT: &[u8] = include_bytes!("../../fonts/NotoSansMono-Regular.ttf");
+pub const FLAGS_PNG: &[u8] = include_bytes!("../../images/flags.png");
 
 pub const ASCENT: f32 = 1.0688;
 pub const DESCENT: f32 = 0.293;
@@ -83,19 +83,19 @@ pub mod svg_icon {
     pub const GENERIC: usize = 8;
     pub const SETTINGS_COUNT: usize = 9;
     pub const SETTINGS: &[&str] = &[
-        include_str!("../../assets/icons/settings/video.svg"),
-        include_str!("../../assets/icons/settings/audio.svg"),
-        include_str!("../../assets/icons/settings/control.svg"),
-        include_str!("../../assets/icons/settings/misc.svg"),
-        include_str!("../../assets/icons/settings/optim.svg"),
-        include_str!("../../assets/icons/settings/visuales.svg"),
-        include_str!("../../assets/icons/settings/themes.svg"),
-        include_str!("../../assets/icons/settings/perfil.svg"),
-        include_str!("../../assets/icons/settings/generic.svg"),
+        include_str!("../../images/icons/settings/video.svg"),
+        include_str!("../../images/icons/settings/audio.svg"),
+        include_str!("../../images/icons/settings/control.svg"),
+        include_str!("../../images/icons/settings/misc.svg"),
+        include_str!("../../images/icons/settings/optim.svg"),
+        include_str!("../../images/icons/settings/visuales.svg"),
+        include_str!("../../images/icons/settings/themes.svg"),
+        include_str!("../../images/icons/settings/perfil.svg"),
+        include_str!("../../images/icons/settings/generic.svg"),
     ];
-    pub const DISCORD: &str = include_str!("../../assets/icons/discord.svg");
+    pub const DISCORD: &str = include_str!("../../images/icons/discord.svg");
 
-    pub const PUZZLE: &str = include_str!("../../assets/icons/puzzle.svg");
+    pub const PUZZLE: &str = include_str!("../../images/icons/puzzle.svg");
 }
 
 pub fn is_emoji(c: char) -> bool {
@@ -665,7 +665,7 @@ impl Ui {
     pub(super) fn panda_face(&self, cx: f32, cy: f32, height: f32, opacity: f32) {
         let face = self.panda_face.get_or_init(|| {
             let t = Texture2D::from_file_with_format(
-                include_bytes!("../../assets/emoji-panda.png"),
+                include_bytes!("../../images/emoji-panda.png"),
                 Some(ImageFormat::Png),
             );
             t.set_filter(FilterMode::Linear);
