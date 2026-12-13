@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/hb-core",
+    "crates/hb-proto",
+    "crates/hb-net",
+    "crates/hb-app",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.75"
+
+[workspace.dependencies]
+hb-core = { path = "crates/hb-core" }
+hb-proto = { path = "crates/hb-proto" }
+hb-net = { path = "crates/hb-net" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+json5 = "0.4"
+base64 = "0.22"
+p256 = "0.14"
+flate2 = "1"
+ureq = { version = "2", features = ["tls", "native-certs", "proxy-from-env"] }
+str0m = { version = "0.25", default-features = false, features = ["rust-crypto"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+getrandom = "0.2"
+macroquad = { git = "https://github.com/not-fl3/macroquad", rev = "8d602d3f8ebb8a3a582ee15d92983bbb81ee3ef6", default-features = false }
+
+[patch.crates-io]
+fontdue = { path = "vendor/fontdue" }
+ffmpeg-sys-next = { path = "vendor/ffmpeg-sys-next" }
+maudio = { path = "vendor/maudio" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
