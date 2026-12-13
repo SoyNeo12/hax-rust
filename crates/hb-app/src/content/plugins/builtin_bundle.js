@@ -355,33 +355,6 @@ ${ctx.get("score-message").replace("{r}", String(scores.red)).replace("{b}", Str
       }
     };
   }
-  var scoreCommand = {
-    id: "score-command",
-    name: "Marcador (!score)",
-    enabled: false,
-    onPlayerChat(player, message, ctx) {
-      if (message.trim().toLowerCase() !== "!score" || !ctx.room.available) return;
-      const s = ctx.room.getScores();
-      ctx.room.sendAnnouncement(s ? `Rojo ${s.red} \u2013 ${s.blue} Azul` : "No hay partido.", player.id, 16767858, "normal", 0);
-      return false;
-    }
-  };
-  var victoryNotice = {
-    id: "victory-notice",
-    name: "Resultado final",
-    enabled: false,
-    onTeamVictory(team, ctx) {
-      if (ctx.room.available && (team === 1 || team === 2)) {
-        ctx.room.sendAnnouncement(team === 1 ? "\xA1Victoria roja!" : "\xA1Victoria azul!", null, team === 1 ? 16746118 : 12040191, "bold", 0);
-      }
-    }
-  };
-  var BUILTIN_PLUGINS = [
-    joinMessage,
-    createGoalAnnouncer(),
-    createPowershot(),
-    scoreCommand,
-    victoryNotice
-  ];
-  return __toCommonJS(builtin_exports);
+  var BUILTIN_PLUGINS = [joinMessage, createGoalAnnouncer(), createPowershot()];
+ return __toCommonJS(builtin_exports);
 })();
