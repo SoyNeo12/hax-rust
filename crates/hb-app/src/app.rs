@@ -93,6 +93,7 @@ pub fn run(
     }
 
     crate::content::local_storage::sanitize_obsolete_keys();
+    crate::captcha::cleanup_legacy_profiles();
     let _ = crate::content::auth::ensure();
 
     let _worker_url = crate::content::worker::start();

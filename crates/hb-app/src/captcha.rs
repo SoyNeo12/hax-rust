@@ -27,6 +27,13 @@ pub fn solve(
     Err("el captcha automático sólo está disponible en Windows con WebView2".into())
 }
 
+pub fn cleanup_legacy_profiles() {
+    #[cfg(target_os = "windows")]
+    {
+        windows_impl::cleanup_legacy_webview_profiles();
+    }
+}
+
 #[cfg(target_os = "windows")]
 mod windows_impl {
     use std::cell::{Cell, RefCell};
@@ -84,6 +91,19 @@ mod windows_impl {
         Some(dir)
     }
 
+    pub fn cleanup_legacy_webview_profiles() {
+        if let Ok(exe) = std::env::current_exe() {
+            let legacy = exe.with_extension("exe.WebView2");
+            let _ = std::fs::remove_dir_all(&legacy);
+            let legacy = std::path::PathBuf::from(format!("{}.WebView2", exe.display()));
+            let _ = std::fs::remove_dir_all(&legacy);
+        }
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let p = std::path::PathBuf::from(local).join("panda-hb").join("EBWebView");
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+
     fn cleanup_user_data_dir(dir: &std::path::Path) {
         for _ in 0..5 {
             if std::fs::remove_dir_all(dir).is_ok() {
@@ -101,6 +121,7 @@ mod windows_impl {
                 .map_err(|e| e.to_string())?
         };
         let _apartment = ComApartment;
+        cleanup_legacy_webview_profiles();
         let user_data_dir = webview_user_data_dir();
 
         let webview = WebView::create(None, user_data_dir.clone()).map_err(|e| e.to_string())?;
