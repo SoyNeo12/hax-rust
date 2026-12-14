@@ -36,3 +36,6 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[patch.crates-io]
+ffmpeg-sys-next = { path = "vendor/ffmpeg-sys-next" }

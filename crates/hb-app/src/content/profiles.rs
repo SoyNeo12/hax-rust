@@ -312,7 +312,7 @@ pub fn handle_with_events_at<S: ProfileStore + ?Sized>(
         }
         Route::ListProfiles { light } => {
             let profiles = load_profiles(store);
-            let mut list = profiles.into_list();
+            let list = profiles.into_list();
             if light {
             }
             json_plain(200, serde_json::json!({ "ok": 1, "list": list }))
