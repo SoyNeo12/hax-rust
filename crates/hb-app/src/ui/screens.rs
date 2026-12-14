@@ -2660,22 +2660,32 @@ fn join_dialog(shell: &Shell, c: &mut Canvas) {
     let width = c.width();
     let height = c.height();
     let w = 420.0_f32.min(width - 20.0);
-    let h = 130.0;
+    let h = 170.0;
     let x = (width - w) / 2.0;
     let y = (height - h) / 2.0 + shell.dialog_slide();
     panel(c, x, y, w, h);
-    title_in_dialog(c, x, y, w, "Only humans");
+    title_in_dialog(c, x, y, w, "Verificación");
 
-    button(
-        c,
-        x + 10.0,
-        y + h - 35.0,
-        w - 20.0,
-        25.0,
-        "Cancel",
-        ButtonStyle::Blue,
-        Action::CloseDialog,
-    );
+    let ix = x + 10.0;
+    let mut ty = y + 10.0 + TITLE_BLOCK;
+    let status = if shell.captcha_active {
+        "Completá la verificación en la ventana que se abrió."
+    } else if let Some(error) = shell.captcha_error.as_deref() {
+        error
+    } else {
+        "Se necesita verificación para continuar."
+    };
+    for line in wrap(status, w - 20.0, 14.0).into_iter().take(3) {
+        c.ui.text(line.as_str(), ix, paint::baseline(ty, 19.6, 14.0), 14.0, theme::get().TEXT, false);
+        ty += 19.6;
+    }
+
+    let by = y + h - 35.0;
+    let half = ((w - 26.0) / 2.0).max(80.0);
+    button(c, ix, by, half, 25.0, "Cancelar", ButtonStyle::Blue, Action::CloseDialog);
+    if !shell.captcha_active {
+        button(c, ix + half + 6.0, by, half, 25.0, "Reintentar", ButtonStyle::Green, Action::RetryCaptcha);
+    }
 }
 
 fn wrap(text: &str, width: f32, size: f32) -> Vec<String> {

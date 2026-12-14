@@ -74,6 +74,26 @@ mod windows_impl {
         }
     }
 
+    fn webview_user_data_dir() -> Option<std::path::PathBuf> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("panda-hb-webview2-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(dir)
+    }
+
+    fn cleanup_user_data_dir(dir: &std::path::Path) {
+        for _ in 0..5 {
+            if std::fs::remove_dir_all(dir).is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn run(challenge: Challenge, cancel: Receiver<()>) -> WebViewResult<String> {
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED)
@@ -81,10 +101,11 @@ mod windows_impl {
                 .map_err(|e| e.to_string())?
         };
         let _apartment = ComApartment;
+        let user_data_dir = webview_user_data_dir();
 
-        let webview = WebView::create(None).map_err(|e| e.to_string())?;
+        let webview = WebView::create(None, user_data_dir.clone()).map_err(|e| e.to_string())?;
         webview
-            .set_title("Only humans")
+            .set_title("Verificación")
             .map_err(|e| e.to_string())?
             .set_size(520, 480)
             .map_err(|e| e.to_string())?;
@@ -96,59 +117,86 @@ mod windows_impl {
         webview
             .navigate("https://www.haxball.com/")
             .map_err(|e| e.to_string())?;
-        webview.run(cancel).map_err(|e| e.to_string())?;
+        let webview_for_run = webview.clone();
+        webview_for_run.run(cancel).map_err(|e| e.to_string())?;
+        drop(webview);
+        if let Some(dir) = user_data_dir.as_deref() {
+            cleanup_user_data_dir(dir);
+        }
 
         match receiver.try_recv() {
             Ok(token) => Ok(token),
-            Err(_) => Err("la ventana de captcha se cerró sin un token".into()),
+            Err(_) => Err("la ventana de verificación se cerró sin un token".into()),
         }
     }
 
     fn captcha_script(challenge: &Challenge) -> String {
         let sitekey = serde_json::to_string(challenge.sitekey()).unwrap_or_else(|_| "\"\"".into());
 
-        let (loader, render) = match challenge {
+        let (loader, render, render_call) = match challenge {
             Challenge::Recaptcha(_) => (
                 "https://www.google.com/recaptcha/api.js?onload=___recaptchaload&render=explicit",
                 "window.___recaptchaload = function() { \
-                 grecaptcha.render(widget, { sitekey: sitekey, theme: 'dark', \
-                 callback: function(token) { window.pandaCaptcha(token); } }); \
+                 try { grecaptcha.render(widget, { sitekey: sitekey, theme: 'dark', callback: wrap, 'expired-callback': function(){ status.textContent='La verificación expiró, reintentá.'; }, 'error-callback': function(){ status.textContent='Error en la verificación, reintentá.'; } }); } catch(e) { status.textContent='No se pudo iniciar la verificación.'; } \
                  };",
+                "",
             ),
             Challenge::Turnstile(_) => (
                 "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
                 "script.onload = function() { \
-                 turnstile.render(widget, { sitekey: sitekey, theme: 'dark', \
-                 callback: function(token) { window.pandaCaptcha(token); } }); \
+                 try { turnstile.render(widget, { sitekey: sitekey, theme: 'dark', callback: wrap, 'expired-callback': function(){ status.textContent='La verificación expiró, reintentá.'; }, 'error-callback': function(){ status.textContent='Error en la verificación, reintentá.'; } }); } catch(e) { status.textContent='No se pudo iniciar la verificación.'; } \
                  };",
+                "",
             ),
         };
         format!(
             r#"(function() {{
   if (window !== window.top) return;
   var sitekey = {sitekey};
+  function post(token) {{
+    try {{ window.pandaCaptcha(token); }} catch (e) {{}}
+  }}
   function show() {{
     if (!document.head || !document.body) {{ setTimeout(show, 20); return; }}
     if (document.getElementById('panda-captcha-host')) return;
     var host = document.createElement('div');
     host.id = 'panda-captcha-host';
-    host.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#fff;display:flex;align-items:center;justify-content:center';
+    host.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#fff;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px';
     var card = document.createElement('div');
     card.style.cssText = 'min-height:78px;padding:16px;text-align:center;font:14px Arial';
     var heading = document.createElement('h2');
-    heading.textContent = 'Only humans';
+    heading.textContent = 'Verificación';
+    var status = document.createElement('div');
+    status.style.cssText = 'font:12px Arial;color:#555;margin:6px 0 10px 0;min-height:16px';
+    status.textContent = 'Cargando verificación...';
     var widget = document.createElement('div');
+    var retry = document.createElement('button');
+    retry.textContent = 'Reintentar';
+    retry.style.cssText = 'padding:8px 12px;font:13px Arial;cursor:pointer';
+    retry.onclick = function() {{ location.reload(); }};
     card.appendChild(heading);
+    card.appendChild(status);
     card.appendChild(widget);
+    card.appendChild(retry);
     host.appendChild(card);
     document.body.appendChild(host);
+    var done = false;
+    var timeout = setTimeout(function() {{
+      if (done) return;
+      status.textContent = 'Si no aparece, tocá Reintentar.';
+    }}, 8000);
+    var wrap = function(token) {{ done = true; clearTimeout(timeout); post(token); }};
     var script = document.createElement('script');
     script.src = '{loader}';
+    script.async = true;
+    script.defer = true;
+    script.onerror = function() {{ clearTimeout(timeout); status.textContent = 'No se pudo cargar la verificación.'; }};
     {render}
     document.head.appendChild(script);
+    {render_call}
   }}
   show();
-}})();"#
+}})();"#,
         )
     }
 
@@ -172,7 +220,7 @@ mod windows_impl {
                     WindowsAndMessaging::CreateWindowExW(
                         Default::default(),
                         w!("PandaCaptcha"),
-                        w!("Only humans"),
+                        w!("Verificación"),
                         WindowsAndMessaging::WS_OVERLAPPEDWINDOW,
                         WindowsAndMessaging::CW_USEDEFAULT,
                         WindowsAndMessaging::CW_USEDEFAULT,
@@ -234,7 +282,7 @@ mod windows_impl {
     }
 
     impl WebView {
-        fn create(parent: Option<HWND>) -> webview2_com::Result<Rc<Self>> {
+        fn create(parent: Option<HWND>, user_data_dir: Option<std::path::PathBuf>) -> webview2_com::Result<Rc<Self>> {
             let (parent, frame) = match parent {
                 Some(hwnd) => (hwnd, None),
                 None => {
@@ -246,8 +294,16 @@ mod windows_impl {
             let environment = {
                 let (tx, rx) = mpsc::channel();
                 CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
-                    Box::new(|handler| unsafe {
-                        CreateCoreWebView2Environment(&handler)
+                    Box::new(move |handler| unsafe {
+                        let user_data_owned = user_data_dir
+                            .as_ref()
+                            .map(|p| CoTaskMemPWSTR::from(p.to_string_lossy().as_ref()));
+                        let browser = PCWSTR::null();
+                        let user_data = user_data_owned
+                            .as_ref()
+                            .map(|p| *p.as_ref().as_pcwstr())
+                            .unwrap_or(PCWSTR::null());
+                        CreateCoreWebView2EnvironmentWithOptions(browser, user_data, None, &handler)
                             .map_err(webview2_com::Error::WindowsError)
                     }),
                     Box::new(move |code, environment| {

@@ -484,6 +484,7 @@ pub enum Action {
     SelectRoom(usize),
     JoinSelectedRoom,
     ConfirmJoin,
+    RetryCaptcha,
     OpenDialog(Dialog),
     CloseDialog,
     LeaveGame,
@@ -6185,9 +6186,20 @@ impl Shell {
                     _ => {}
                 }
             }
+            Action::RetryCaptcha => {
+                self.captcha_token_cache = None;
+                self.captcha_error = None;
+                if let Some(code) = self.pending_join_code.clone() {
+                    self.start_join_id(code, "");
+                } else if self.pending_host.is_some() {
+                    self.start_host("");
+                } else {
+                    self.toast("No hay una verificación pendiente");
+                }
+            }
             Action::CloseDialog => {
                 self.profile_panel = ProfilePanel::Closed;
-                if self.captcha_active {
+                if self.captcha_active || self.pending_join_code.is_some() || self.pending_host.is_some() {
                     self.cancel_captcha();
                 }
                 self.dialog = Dialog::None;
