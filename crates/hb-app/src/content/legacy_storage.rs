@@ -24,6 +24,9 @@ pub fn migrate_once() -> bool {
             complete = false;
         }
         for (key, value) in entries {
+            if super::local_storage::is_obsolete_key(&key) {
+                continue;
+            }
             imported.entry(key).or_insert(value);
         }
     }

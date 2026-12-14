@@ -170,3 +170,35 @@ pub fn keys_with_prefix(prefix: &str) -> Vec<String> {
         })
         .unwrap_or_default()
 }
+
+pub fn is_obsolete_key(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    key.starts_with("pandaCard")
+        || key.starts_with("pandaFut")
+        || lower.contains("posdisc")
+        || lower.contains("positiondisc")
+        || lower.contains("player-card")
+        || matches!(
+            key,
+            "pandaUseBallImage"
+                | "pandaBallDesign"
+                | "pandaNativeUnlockHz"
+                | "panda-opt-no-msaa"
+                | "pandaReduceMotion"
+                | "pandaGlass"
+        )
+}
+
+pub fn sanitize_obsolete_keys() {
+    edit(|e| {
+        let keys: Vec<String> = e
+            .entries
+            .keys()
+            .filter(|k| is_obsolete_key(k))
+            .cloned()
+            .collect();
+        for key in keys {
+            e.remove(&key);
+        }
+    });
+}

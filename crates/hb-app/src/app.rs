@@ -57,7 +57,7 @@ fn effective_frame_limit(configured: u32, _music_visible: bool, _active_match: b
 }
 
 fn raise_timer_resolution() {
-    #[cfg(windows)]
+
     unsafe {
         windows::Win32::Media::timeBeginPeriod(1);
     }
@@ -92,12 +92,14 @@ pub fn run(
         process_memory::sample("before_services");
     }
 
+    crate::content::local_storage::sanitize_obsolete_keys();
     if crate::content::legacy_storage::migrate_once() {
         let _ = crate::content::auth::ensure();
     }
 
     let _worker_url = crate::content::worker::start();
     let mut shell = Shell::new(None);
+    shell.publish_profile_field(None);
     if profile_memory {
         process_memory::sample("shell_created");
     }
