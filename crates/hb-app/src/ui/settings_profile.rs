@@ -573,17 +573,12 @@ pub(super) fn own_media() -> Media {
         m
     })
 }
-fn readonly_player(shell: &Shell, c: &mut Canvas, u: &PandaProfile) {
-    use crate::{content::player_cards, ui::player_cards_view};
+fn readonly_player(_shell: &Shell, c: &mut Canvas, u: &PandaProfile) {
     let p = theme::get();
     let (sw, sh) = (c.width(), c.height());
-    let ch = (sh * 0.58).clamp(220., 460.).min(sh - 20.);
-    let cw = ch * 350. / 531.;
-    let paired = sw >= 700.;
-    let gap = if paired { 28. + cw } else { 0. };
-    let w = (sw - 24. - gap).clamp(1., 470.);
-    let h = (sh - 24.).clamp(1., 320.);
-    let x = (sw - w - gap) / 2.;
+    let w = (sw - 32.).clamp(280., 520.);
+    let h = (sh - 32.).clamp(280., 360.);
+    let x = (sw - w) / 2.;
     let y = (sh - h) / 2.;
     c.hit_blocker(x, y, w, h);
     let (angle, a, b) = u
@@ -591,8 +586,10 @@ fn readonly_player(shell: &Shell, c: &mut Canvas, u: &PandaProfile) {
         .as_ref()
         .map(colors)
         .unwrap_or((165., p.PANEL2_A, p.PANEL2_B));
-    c.ui.fill_linear_grad_round(x, y, w, h, 16., angle, a, b);
-    let bh = (h * 0.39).min(132.);
+    c.ui.fill_linear_grad_round(x, y, w, h, 18., angle, a, b);
+    c.ui.stroke_round(x, y, w, h, 18., 1., p.with_alpha(WHITE, 0.10));
+
+    let bh = (h * 0.36).clamp(96., 132.);
     banner_glow(c, x, y, w, bh);
     if let Some(t) = u
         .banner
@@ -605,25 +602,40 @@ fn readonly_player(shell: &Shell, c: &mut Canvas, u: &PandaProfile) {
             y,
             w,
             bh,
-            [16., 16., 0., 0.],
+            [18., 18., 0., 0.],
             Some(cover_source(&t, w, bh)),
             WHITE,
         );
     }
-    let d = bh.min(88.);
-    avatar(c, u, x + 16., y + bh - d / 2., d);
+    c.ui.fill_linear_grad_round(x, y + bh - 46., w, 46., 0., 90., Color::new(0., 0., 0., 0.), Color::new(0., 0., 0., 0.28));
+
+    let d = 92.;
+    let avatar_x = x + 18.;
+    let avatar_y = y + bh - d / 2. + 6.;
+    c.ui.fill_round(avatar_x - 4., avatar_y - 4., d + 8., d + 8., (d + 8.) / 2., p.with_alpha(p.PANEL2_A, 0.95));
+    avatar(c, u, avatar_x, avatar_y, d);
+
     c.ui.text(
-        &c.ui.truncate_ref(&u.name, w - d - 54., 19., true),
-        x + d + 29.,
-        y + bh + 24.,
-        19.,
+        &c.ui.truncate_ref(&u.name, w - d - 72., 22., true),
+        avatar_x + d + 14.,
+        y + bh + 20.,
+        22.,
         p.TEXT_HEAD,
         true,
     );
+    c.ui.text(
+        "Perfil del jugador",
+        avatar_x + d + 14.,
+        y + bh + 38.,
+        12.,
+        p.with_alpha(p.TEXT_DIM, 0.95),
+        false,
+    );
+
     settings_button(
         c,
         x + w - 42.,
-        y + 8.,
+        y + 10.,
         32.,
         32.,
         14.,
@@ -631,51 +643,35 @@ fn readonly_player(shell: &Shell, c: &mut Canvas, u: &PandaProfile) {
         Action::ProfilePanel(ProfilePanel::Closed),
         true,
     );
+
     let stats = u.stats.clone().unwrap_or_default();
-    let cw_grid = (w - 48.) / 3.;
-    let mut top = y + bh + d / 2. + 10.;
-    let rh = ((h - bh - d / 2. - 32.) / 2.).clamp(24., 54.);
-    for (i, (label, v)) in [
-        ("Goles", stats.g),
-        ("Asistencias", stats.a),
-        ("Autogoles", stats.og),
-        ("Partidos", stats.m),
-        ("Victorias", stats.w),
-        ("Derrotas", stats.l),
+    let body_x = x + 16.;
+    let body_y = avatar_y + d + 14.;
+    let body_w = w - 32.;
+    let cols = 3;
+    let gap = 10.;
+    let cw = (body_w - gap * (cols as f32 - 1.)) / cols as f32;
+    let rh = 56.;
+
+    for (i, (label, v, accent)) in [
+        ("Goles", stats.g, p.ACCENT),
+        ("Asistencias", stats.a, p.FOCUS),
+        ("Autogoles", stats.og, p.TEXT_DIM),
+        ("Partidos", stats.m, p.TEXT_DIM),
+        ("Victorias", stats.w, Color::new(0.40, 0.86, 0.56, 1.0)),
+        ("Derrotas", stats.l, Color::new(0.95, 0.45, 0.45, 1.0)),
     ]
     .into_iter()
     .enumerate()
     {
-        if i == 3 {
-            top += rh + 6.;
-        }
-        let left = x + 16. + (i % 3) as f32 * (cw_grid + 8.);
-        c.ui.fill_round(left, top, cw_grid, rh, 10., p.INPUT_SOFT);
-        c.ui.text(label, left + 9., top + 13., 10., p.TEXT_DIM, true);
-        c.ui.text(
-            &v.to_string(),
-            left + 9.,
-            top + rh - 5.,
-            14.,
-            p.TEXT_HEAD,
-            true,
-        );
-    }
-    if paired {
-        let design =
-            player_cards::sanitizeDesign(u.card.as_ref().unwrap_or(&serde_json::Value::Null));
-        let stats = player_cards::statsFrom(&serde_json::json!(stats));
-        let state = player_cards_view::CardViewState {
-            name: &u.name,
-            country: &u.ctry,
-            position: &design.pos,
-            stats: &stats,
-            design: &design,
-            ..shell.card.view_state()
-        };
-        let bx = x + w + 28.;
-        let by = (sh - ch) / 2.;
-        c.hit_blocker(bx, by, cw, ch);
-        player_cards_view::draw_card(c, bx, by, cw, ch, &state);
+        let row = i / cols;
+        let col = i % cols;
+        let left = body_x + col as f32 * (cw + gap);
+        let top = body_y + row as f32 * (rh + gap);
+        c.ui.fill_round(left, top, cw, rh, 12., p.with_alpha(p.INPUT_SOFT, 0.88));
+        c.ui.stroke_round(left, top, cw, rh, 12., 1., p.with_alpha(accent, 0.18));
+        c.ui.fill_round(left + 10., top + 10., 18., 3., 2., p.with_alpha(accent, 0.9));
+        c.ui.text(label, left + 10., top + 28., 11., p.TEXT_DIM, false);
+        c.ui.text(&v.to_string(), left + 10., top + 48., 20., p.TEXT_HEAD, true);
     }
 }

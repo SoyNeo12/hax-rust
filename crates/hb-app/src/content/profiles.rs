@@ -65,7 +65,6 @@ pub struct PandaProfile {
     pub banner: Option<String>,
     pub stats: Option<PandaStats>,
     pub ctry: String,
-    pub card: Option<Value>,
     pub t: i64,
 }
 
@@ -79,16 +78,13 @@ pub struct JsonResponse {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ServerEvent {
-
     Profile(Value),
-
     Remove { uid: String, names: Vec<String> },
-
     List(Vec<PandaProfile>),
+    Notice { kind: String, text: String },
 }
 
 impl ServerEvent {
-
     pub fn to_json(&self) -> Value {
         match self {
             Self::Profile(profile) => {
@@ -98,6 +94,9 @@ impl ServerEvent {
                 serde_json::json!({ "type": "remove", "uid": uid, "names": names })
             }
             Self::List(list) => serde_json::json!({ "type": "list", "list": list }),
+            Self::Notice { kind, text } => {
+                serde_json::json!({ "type": "notice", "kind": kind, "text": text })
+            }
         }
     }
 }
@@ -315,9 +314,6 @@ pub fn handle_with_events_at<S: ProfileStore + ?Sized>(
             let profiles = load_profiles(store);
             let mut list = profiles.into_list();
             if light {
-                for profile in &mut list {
-                    profile.card = None;
-                }
             }
             json_plain(200, serde_json::json!({ "ok": 1, "list": list }))
         }
@@ -403,8 +399,12 @@ pub fn handle_with_events_at<S: ProfileStore + ?Sized>(
                     profiles.remove(&key);
                 }
                 save_profiles(store, &profiles);
-                events.push(ServerEvent::List(Vec::new()));
             }
+            events.push(ServerEvent::List(Vec::new()));
+            events.push(ServerEvent::Notice {
+                kind: "wipe".into(),
+                text: "Se han restablecido todas las estadísticas, incluidas las tuyas. Tocá Ok para reiniciar la app.".into(),
+            });
             json_plain(200, serde_json::json!({ "ok": 1, "removed": removed }))
         }
         Route::WebSocket | Route::NotFound => {
@@ -693,23 +693,6 @@ pub fn build_profile(profiles: &mut Profiles, body: &Value, now_ms: i64) -> Opti
         prev.map(|profile| profile.ctry.clone()).unwrap_or_default()
     };
 
-    let card = if has_key(body, "card") {
-        match field("card") {
-            Some(card @ Value::Object(_)) => {
-                let size_ok = serde_json::to_string(card)
-                    .map(|text| utf16_len(&text) <= 1_000_000)
-                    .unwrap_or(false);
-                if size_ok {
-                    Some(card.clone())
-                } else {
-                    prev.and_then(|profile| profile.card.clone())
-                }
-            }
-            _ => None,
-        }
-    } else {
-        prev.and_then(|profile| profile.card.clone())
-    };
 
     if !uid.is_empty() && legacy_id != id {
         if let Some(legacy) = profiles.get(&legacy_id) {
@@ -730,7 +713,6 @@ pub fn build_profile(profiles: &mut Profiles, body: &Value, now_ms: i64) -> Opti
         banner,
         stats,
         ctry,
-        card,
         t: now_ms,
     };
     profiles.insert(id, profile.clone());

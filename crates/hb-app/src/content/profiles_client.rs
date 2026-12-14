@@ -66,6 +66,8 @@ pub struct ProfileClient {
     tags_rx: Option<Receiver<room_tags::Tags>>,
     last_tags: Option<Instant>,
     delete_receiver: Option<Receiver<DeleteResult>>,
+    notice_receiver: Option<Receiver<String>>,
+    notice_server: String,
 }
 impl ProfileClient {
     fn enqueue(&mut self, uid: String, job: Job) {
@@ -245,6 +247,84 @@ impl ProfileClient {
             Err(mpsc::TryRecvError::Disconnected) => None,
         }
     }
+
+    pub fn ensure_notice_listener(&mut self) {
+        let server = server_url();
+        if server.is_empty() {
+            return;
+        }
+        if self.notice_server == server && self.notice_receiver.is_some() {
+            return;
+        }
+        self.notice_server = server.clone();
+        let (tx, rx) = mpsc::channel::<String>();
+        self.notice_receiver = Some(rx);
+        thread::spawn(move || listen_notices(server, tx));
+    }
+
+    pub fn poll_notice(&mut self) -> Option<String> {
+        let rx = self.notice_receiver.as_mut()?;
+        match rx.try_recv() {
+            Ok(text) => Some(text),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.notice_receiver = None;
+                None
+            }
+        }
+    }
+}
+
+fn ws_url(server: &str) -> Option<String> {
+    if let Some(rest) = server.strip_prefix("https://") {
+        return Some(format!("wss://{rest}"));
+    }
+    if let Some(rest) = server.strip_prefix("http://") {
+        return Some(format!("ws://{rest}"));
+    }
+    None
+}
+
+fn listen_notices(server: String, tx: mpsc::Sender<String>) {
+    let Some(url) = ws_url(&server) else { return; };
+    loop {
+        let mut socket = match tungstenite::connect(&url) {
+            Ok((socket, _)) => socket,
+            Err(_) => {
+                thread::sleep(Duration::from_secs(3));
+                continue;
+            }
+        };
+        let _ = socket.send(tungstenite::Message::Text(r#"{"type":"sync"}"#.into()));
+        loop {
+            let msg = match socket.read() {
+                Ok(msg) => msg,
+                Err(_) => break,
+            };
+            match msg {
+                tungstenite::Message::Text(text) => {
+                    if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                        if v.get("type").and_then(|v| v.as_str()) == Some("notice")
+                            && v.get("kind").and_then(|v| v.as_str()) == Some("wipe")
+                        {
+                            let text = v
+                                .get("text")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("Se han restablecido todas las estadísticas.")
+                                .to_string();
+                            let _ = tx.send(text);
+                        }
+                    }
+                }
+                tungstenite::Message::Ping(payload) => {
+                    let _ = socket.send(tungstenite::Message::Pong(payload));
+                }
+                tungstenite::Message::Close(_) => break,
+                _ => {}
+            }
+        }
+        thread::sleep(Duration::from_secs(3));
+    }
 }
 
 pub fn server_url() -> String {
@@ -385,7 +465,6 @@ fn clear_entries(edit: &mut storage::Edit<'_>, uid: &str) {
         "pandaColCard",
         "pandaTag",
         "pandaTagStyle",
-        &format!("pandaCard_{uid}"),
     ] {
         edit.remove(key);
     }
@@ -399,9 +478,6 @@ pub fn clear_own_data(uid: &str) -> bool {
             cleared = true;
         }
     });
-    if cleared {
-        let _ = std::fs::remove_file(storage::config_dir().join("player-card.json"));
-    }
     cleared
 }
 

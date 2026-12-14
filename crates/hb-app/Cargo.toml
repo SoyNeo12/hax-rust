@@ -25,6 +25,7 @@ serde_json = { workspace = true }
 unicode-linebreak = "0.1.5"
 resvg = { version = "0.45", default-features = false }
 ureq = { workspace = true }
+tungstenite = { workspace = true }
 url = "2"
 rquickjs = { version = "0.14", features = ["array-buffer", "properties", "classes"] }
 maudio = { version = "0.1", features = ["vorbis"] }

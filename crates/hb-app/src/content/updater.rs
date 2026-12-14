@@ -433,22 +433,25 @@ fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
 }
 
 fn wait_for(pid: u32) {
-    use std::ffi::c_void;
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
-        fn WaitForSingleObject(handle: *mut c_void, millis: u32) -> u32;
-        fn CloseHandle(handle: *mut c_void) -> i32;
-    }
-    const SYNCHRONIZE: u32 = 0x0010_0000;
-    const INFINITE: u32 = 0xffff_ffff;
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+            fn WaitForSingleObject(handle: *mut c_void, millis: u32) -> u32;
+            fn CloseHandle(handle: *mut c_void) -> i32;
+        }
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        const INFINITE: u32 = 0xffff_ffff;
 
-    unsafe {
-        let handle = OpenProcess(SYNCHRONIZE, 0, pid);
-        if !handle.is_null() {
-            WaitForSingleObject(handle, INFINITE);
-            CloseHandle(handle);
-            return;
+        unsafe {
+            let handle = OpenProcess(SYNCHRONIZE, 0, pid);
+            if !handle.is_null() {
+                WaitForSingleObject(handle, INFINITE);
+                CloseHandle(handle);
+                return;
+            }
         }
     }
     for _ in 0..180 {
@@ -468,4 +471,9 @@ fn process_running(pid: u32) -> bool {
     output.is_ok_and(|output| {
         String::from_utf8_lossy(&output.stdout).contains(&pid.to_string())
     })
+}
+
+#[cfg(not(windows))]
+fn process_running(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
 }

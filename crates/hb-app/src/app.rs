@@ -57,7 +57,7 @@ fn effective_frame_limit(configured: u32, _music_visible: bool, _active_match: b
 }
 
 fn raise_timer_resolution() {
-
+    #[cfg(windows)]
     unsafe {
         windows::Win32::Media::timeBeginPeriod(1);
     }

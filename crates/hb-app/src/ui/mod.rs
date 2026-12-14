@@ -19,7 +19,6 @@ mod music_art;
 pub(crate) mod music_view;
 pub(crate) mod music_window;
 pub(crate) mod paint;
-pub(crate) mod player_cards_view;
 pub(crate) mod plugins_view;
 pub(crate) mod replay_export;
 mod room_browser;
@@ -95,13 +94,11 @@ use crate::captcha::{self, Challenge as CaptchaKind};
 
 use crate::content::image_fit::{ImageFit, ImageKind};
 use crate::content::music::controller::MusicController;
-use crate::content::player_cards_state::CardRuntime;
 use crate::content::plugins::js;
 use crate::content::plugins::runtime::PluginsRuntime;
 use crate::host::{HostCommand, HostLink, HostNetEvent, HostOut, HostSession};
 use crate::recorder::{save_replay, FinishedRecording, Recorder};
 use music_view::MusicUiAction;
-use player_cards_view::CardUiAction;
 use plugins_view::PluginsUiAction as PluginAction;
 use replay_export::{ReplayExportAction, ReplayExportState};
 use theme_editor::ThemeEditorAction;
@@ -184,11 +181,6 @@ pub enum Focus {
     MusicQuery,
 
     MusicDialog,
-    CardName,
-    CardCountry,
-    CardPosition,
-    CardColor1,
-    CardColor2,
     PluginValue,
     PluginScriptName,
     PluginScriptCode,
@@ -635,7 +627,6 @@ pub enum Action {
         frame: music_window::Frame,
         resize: bool,
     },
-    PlayerCard(CardUiAction),
     OpenPlugins,
     Plugins(PluginAction),
     ReplayLeave,
@@ -1172,7 +1163,6 @@ pub struct Shell {
     music_gesture: Option<music_window::Gesture>,
 
     music_external_scale: f32,
-    pub card: CardRuntime,
     pub plugins: PluginsRuntime,
 
     plugin_prev_players: Vec<u32>,
@@ -1252,8 +1242,6 @@ impl Shell {
             },
         };
         let stats = load_cached_stats();
-        let mut card = CardRuntime::new();
-        card.set_stats(&stats);
         let mut shell = Self {
             screen: Screen::Home,
             dialog: Dialog::None,
@@ -1371,7 +1359,6 @@ impl Shell {
             music: MusicController::default(),
             music_gesture: None,
             music_external_scale: 1.0,
-            card,
             plugins: PluginsRuntime::default(),
             plugin_prev_players: Vec::new(),
             plugin_prev_match: false,
@@ -2664,8 +2651,7 @@ impl Shell {
                 .and_then(|profile| profile.stats.as_ref())
             {
                 self.stats = stats.clone();
-                self.card.set_stats(&self.stats);
-            }
+                    }
             if !self.nickname.is_empty() {
                 let uid = profile_uid();
                 if crate::content::local_storage::get("pandaProfileDeleted").as_deref()
@@ -2689,6 +2675,30 @@ impl Shell {
             }
             self.profile_snapshot = snapshot;
         }
+        self.profiles.ensure_notice_listener();
+        if let Some(text) = self.profiles.poll_notice() {
+            let already_showing = self.dialog == Dialog::Simple
+                && matches!(self.simple.primary, Some(Action::RestartApp));
+            if !already_showing {
+                let uid = profile_uid();
+                let _ = crate::content::profiles_client::clear_own_data(&uid);
+                self.stats = Default::default();
+                self.observations = Default::default();
+                        self.profile_color = settings_view::load_color(AccentTarget::Card);
+                self.name_tag = settings_view::load_color(AccentTarget::Name);
+                self.profile_snapshot.own = None;
+                self.profile_snapshot.ranking.clear();
+                self.profile_panel = ProfilePanel::Closed;
+                self.dialog = Dialog::Simple;
+                self.simple = SimpleDialogState {
+                    title: "Estadísticas restablecidas".into(),
+                    content: text,
+                    buttons: vec!["Ok".into()],
+                    affirmative: None,
+                    primary: Some(Action::RestartApp),
+                };
+            }
+        }
         self.plugins.tick();
         if self.replay.is_none() {
             self.poll_plugin_events();
@@ -2698,9 +2708,7 @@ impl Shell {
             if result.ok && crate::content::profiles_client::clear_own_data(&result.uid) {
                 self.stats = Default::default();
                 self.observations = Default::default();
-                self.card = crate::content::player_cards_state::CardRuntime::new();
-                self.card.set_stats(&self.stats);
-                self.profile_color = settings_view::load_color(AccentTarget::Card);
+                        self.profile_color = settings_view::load_color(AccentTarget::Card);
                 self.name_tag = settings_view::load_color(AccentTarget::Name);
                 self.profile_snapshot.own = None;
                 self.profile_snapshot
@@ -2951,17 +2959,6 @@ impl Shell {
                     replay_export::draw(&mut canvas, &self.replay_export, duration, goals);
                 }
 
-                if self.card.take_download() {
-                    let result = player_cards_view::export_card_png(ui, &self.card.view_state());
-                    let notice = match result {
-                        Ok(path) => format!("Carta exportada: {}", path.display()),
-                        Err(error) => format!("No se pudo exportar la carta: {error}"),
-                    };
-                    self.toast(notice);
-                }
-                if self.card.editor {
-                    player_cards_view::draw_editor(&mut canvas, &self.card.view_state());
-                }
                 if self.plugins.visible {
                     plugins_view::draw(&mut canvas, &mut self.plugins, self.focus);
                 }
@@ -3651,7 +3648,6 @@ impl Shell {
             || self.select.is_some()
             || self.plugins.visible
             || self.image_editor.is_some()
-            || self.card.editor
             || self.replay_export.visible
             || self.updater.visible
         {
@@ -3790,7 +3786,7 @@ impl Shell {
                     | MusicUiAction::CloseSimilar
                     | MusicUiAction::CloseTrackMenu
                     | MusicUiAction::CancelDialog
-            ) || (self.dialog == Dialog::None && !self.plugins.visible && !self.card.editor)
+            ) || (self.dialog == Dialog::None && !self.plugins.visible)
             {
                 self.focus = Focus::None;
                 self.apply(Action::Music(next));
@@ -3883,7 +3879,6 @@ impl Shell {
             && self.select.is_none()
             && !self.plugins.visible
             && self.image_editor.is_none()
-            && !self.card.editor
             && !self.replay_export.visible
             && !self.updater.visible
             && !self.chat.has_selection()
@@ -4023,11 +4018,6 @@ impl Shell {
             Focus::AuthKey => self.apply(Action::SaveAuthProfile),
             Focus::MusicQuery => self.apply(Action::Music(MusicUiAction::Search)),
             Focus::MusicDialog => self.apply(Action::Music(MusicUiAction::ConfirmDialog)),
-            Focus::CardName
-            | Focus::CardCountry
-            | Focus::CardPosition
-            | Focus::CardColor1
-            | Focus::CardColor2 => self.focus = Focus::None,
             Focus::PluginValue => self.apply(Action::Plugins(PluginAction::CommitValue)),
             Focus::PluginScriptName => self.key_tab(),
             Focus::PluginScriptCode => {
@@ -4154,16 +4144,6 @@ impl Shell {
                 self.music.note_query_changed();
             }
             Focus::MusicDialog => self.music.note_dialog_backspace(),
-            Focus::CardName => {
-                self.card.name.pop();
-            }
-            Focus::CardCountry => {
-                self.card.country.pop();
-            }
-            Focus::CardPosition => {
-                self.card.position.pop();
-            }
-            Focus::CardColor1 | Focus::CardColor2 => {}
             Focus::PluginValue | Focus::PluginScriptName => {
                 let selected = std::mem::take(&mut self.plugins.select_field);
                 if let Some((field, _)) = self.plugin_field() {
@@ -4180,12 +4160,6 @@ impl Shell {
             Focus::ThemeEditorName | Focus::ThemeEditorValue => theme_editor::backspace(),
             Focus::ReplayFrom | Focus::ReplayTo => self.replay_export.backspace(),
             Focus::None => {}
-        }
-        if matches!(
-            self.focus,
-            Focus::CardName | Focus::CardCountry | Focus::CardPosition
-        ) {
-            self.card.note_text_change();
         }
     }
 
@@ -4274,22 +4248,6 @@ impl Shell {
                 }
             }
             Focus::MusicDialog => self.music.note_dialog_char(ch),
-            Focus::CardName => {
-                if self.card.name.chars().count() < 32 {
-                    self.card.name.push(ch);
-                }
-            }
-            Focus::CardCountry => {
-                if self.card.country.chars().count() < 8 {
-                    self.card.country.push(ch);
-                }
-            }
-            Focus::CardPosition => {
-                if self.card.position.chars().count() < 8 {
-                    self.card.position.push(ch);
-                }
-            }
-            Focus::CardColor1 | Focus::CardColor2 => {}
             Focus::PluginValue | Focus::PluginScriptName => {
                 let selected = std::mem::take(&mut self.plugins.select_field);
                 if let Some((field, max)) = self.plugin_field() {
@@ -4305,12 +4263,6 @@ impl Shell {
             Focus::ThemeEditorName | Focus::ThemeEditorValue => theme_editor::type_char(ch),
             Focus::ReplayFrom | Focus::ReplayTo => self.replay_export.type_char(ch),
             Focus::None => {}
-        }
-        if matches!(
-            self.focus,
-            Focus::CardName | Focus::CardCountry | Focus::CardPosition
-        ) {
-            self.card.note_text_change();
         }
     }
 
@@ -5801,7 +5753,6 @@ impl Shell {
         use crate::content::local_storage as storage;
         let uid = settings_store::uid();
         let s = &self.stats;
-        self.card.set_stats(s);
         let time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -7174,24 +7125,6 @@ impl Shell {
                 } else {
                     Focus::None
                 };
-            }
-            Action::PlayerCard(action) => {
-                let sync = matches!(action, CardUiAction::Close | CardUiAction::Save);
-                let focus = match action {
-                    CardUiAction::SetName(_) => Some(Focus::CardName),
-                    CardUiAction::SetCountry(_) => Some(Focus::CardCountry),
-                    CardUiAction::SetPosition(_) => Some(Focus::CardPosition),
-                    _ => None,
-                };
-                if let Some(notice) = self.card.apply(action) {
-                    self.toast(notice);
-                }
-                if sync {
-                    self.publish_profile_field(Some(("card", serde_json::json!(self.card.design))));
-                }
-                if let Some(focus) = focus {
-                    self.focus = focus;
-                }
             }
             Action::ReplayLeave => self.apply(Action::LeaveGame),
             Action::RetryRoomEntry => {

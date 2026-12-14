@@ -15,8 +15,6 @@ pub mod local_storage;
 pub mod messages;
 pub mod music;
 pub mod net_policy;
-pub mod player_cards;
-pub mod player_cards_state;
 pub mod plugins;
 pub mod profiles;
 pub mod profiles_client;
