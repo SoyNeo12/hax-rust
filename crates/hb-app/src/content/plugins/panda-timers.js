@@ -1,6 +1,3 @@
-// Native equivalent of the `window.setTimeout` APIs used by Panda's builtin
-// scripts. QuickJS has no DOM, so timers are kept in-script and drained by
-// `NativeSandbox::tick()` from the main loop.
 (function () {
   "use strict";
   var wake = globalThis.__pandaWakeTimer;

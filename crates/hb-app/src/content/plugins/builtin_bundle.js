@@ -18,7 +18,6 @@ var PandaBuiltins = (() => {
   };
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // src/content/plugins/builtin.ts
   var builtin_exports = {};
   __export(builtin_exports, {
     BUILTIN_PLUGINS: () => BUILTIN_PLUGINS
@@ -356,5 +355,5 @@ ${ctx.get("score-message").replace("{r}", String(scores.red)).replace("{b}", Str
     };
   }
   var BUILTIN_PLUGINS = [joinMessage, createGoalAnnouncer(), createPowershot()];
- return __toCommonJS(builtin_exports);
+  return __toCommonJS(builtin_exports);
 })();
