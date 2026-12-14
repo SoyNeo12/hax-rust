@@ -4632,13 +4632,7 @@ impl Shell {
         self.dialog = Dialog::JoinInfo;
         self.screen = Screen::Rooms;
 
-        if let Some((token, at)) = self.captcha_token_cache.take() {
-            if at.elapsed() < Duration::from_secs(90) {
-                self.toast("Reutilizando la verificación anterior");
-                self.retry_after_captcha(&token);
-                return;
-            }
-        }
+        self.captcha_token_cache = None;
 
         let kind = if !challenge.sitekey.is_empty() {
             CaptchaKind::Recaptcha(challenge.sitekey)

@@ -205,7 +205,12 @@ mod windows_impl {
     var timeout = setTimeout(function() {{
       if (done) return;
       status.textContent = 'Si no aparece, tocá Reintentar.';
-    }}, 8000);
+    }}, 6000);
+    setTimeout(function() {{
+      if (done) return;
+      status.textContent = 'Reintentando verificación...';
+      try {{ location.reload(); }} catch(e) {{}}
+    }}, 18000);
     var wrap = function(token) {{ done = true; clearTimeout(timeout); post(token); }};
     var script = document.createElement('script');
     script.src = '{loader}';
