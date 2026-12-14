@@ -37,22 +37,6 @@ pub fn clipboard_get() -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-pub fn random_index(upper: usize) -> Option<usize> {
-    let upper = u32::try_from(upper).ok()?;
-    if upper == 0 {
-        return None;
-    }
-    let threshold = upper.wrapping_neg() % upper;
-    loop {
-        let mut bytes = [0; 4];
-        getrandom::getrandom(&mut bytes).ok()?;
-        let value = u32::from_le_bytes(bytes);
-        if value >= threshold {
-            return Some((value % upper) as usize);
-        }
-    }
-}
-
 pub fn open_url(url: &str) -> io::Result<()> {
     Command::new("cmd")
         .args(["/C", "start", "", url])
