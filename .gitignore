@@ -2,3 +2,5 @@
 *.log
 *.zip
 *.pdb
+/vendor/*
+!/vendor/ffmpeg-sys-next/
