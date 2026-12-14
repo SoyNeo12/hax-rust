@@ -93,9 +93,7 @@ pub fn run(
     }
 
     crate::content::local_storage::sanitize_obsolete_keys();
-    if crate::content::legacy_storage::migrate_once() {
-        let _ = crate::content::auth::ensure();
-    }
+    let _ = crate::content::auth::ensure();
 
     let _worker_url = crate::content::worker::start();
     let mut shell = Shell::new(None);

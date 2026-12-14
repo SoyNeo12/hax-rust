@@ -6490,22 +6490,17 @@ impl Shell {
                             let active = self.auth_profiles.active == id;
                             let mut imported = false;
                             if active {
-                                let mut pending = Vec::new();
-                                for (name, value) in found.settings {
-                                    if crate::content::local_storage::get(&name).is_none() {
-                                        pending.push((name, value));
-                                    }
-                                }
-                                if !pending.is_empty() {
-                                    crate::content::local_storage::edit(|edit| {
-                                        for (name, value) in pending {
-                                            if edit.get(&name).is_none() {
-                                                edit.set(&name, value);
-                                                imported = true;
-                                            }
+                                crate::content::local_storage::edit(|edit| {
+                                    for (name, value) in found.settings {
+                                        if crate::content::local_storage::is_obsolete_key(&name) {
+                                            continue;
                                         }
-                                    });
-                                }
+                                        if edit.get(&name).is_none() {
+                                            edit.set(&name, value);
+                                            imported = true;
+                                        }
+                                    }
+                                });
                             }
                             if imported {
                                 let tab = self.settings.tab;
