@@ -1,2 +1,0 @@
-# Mirror upstream sources (including Markdown hard line breaks) without a formatting-only patch.
-src/** linguist-vendored whitespace=-blank-at-eol
