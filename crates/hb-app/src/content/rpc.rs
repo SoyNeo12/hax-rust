@@ -41,7 +41,7 @@ fn download_button() -> ActivityButton {
 impl ActivityPayload {
     pub fn idle(version: &str, start_timestamp: i64) -> Self {
         Self {
-            details: "".to_string(),
+            details: "RUST".to_string(),
             state: version.to_string(),
             start_timestamp,
             large_image_key: LARGE_IMAGE_KEY.to_string(),
