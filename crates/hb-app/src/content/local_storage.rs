@@ -173,11 +173,13 @@ pub fn keys_with_prefix(prefix: &str) -> Vec<String> {
 
 pub fn is_obsolete_key(key: &str) -> bool {
     let lower = key.to_ascii_lowercase();
+    let compact: String = lower.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     key.starts_with("pandaCard")
         || key.starts_with("pandaFut")
-        || lower.contains("posdisc")
-        || lower.contains("positiondisc")
-        || lower.contains("player-card")
+        || compact.contains("playercard")
+        || compact.contains("positiondisc")
+        || compact.contains("posdisc")
+        || compact.contains("discposition")
         || matches!(
             key,
             "pandaUseBallImage"
