@@ -6,7 +6,7 @@ temporal cuando el servidor pide un captcha (se cierra al terminar el captcha, a
 
 ## Qué incluye
 
-- Salas públicas, invitaciones por enlace y exportación de replays `.hbr2` a `MP4/MOV/WEBP` y más.
+- Salas públicas y exportación de replays `.hbr2` a `MP4/MOV/WEBP` y más.
 - Canchas custom, plugins (si sos hoster) y mucho más.
 - Música integrada, sin anuncios y sin costo.
 - Rich Presence y actualizador contra las nuevas versiones de la app.
