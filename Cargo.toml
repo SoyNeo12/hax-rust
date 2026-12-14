@@ -30,11 +30,6 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 getrandom = "0.2"
 macroquad = { git = "https://github.com/not-fl3/macroquad", rev = "8d602d3f8ebb8a3a582ee15d92983bbb81ee3ef6", default-features = false }
 
-[patch.crates-io]
-fontdue = { path = "vendor/fontdue" }
-ffmpeg-sys-next = { path = "vendor/ffmpeg-sys-next" }
-maudio = { path = "vendor/maudio" }
-
 [profile.release]
 opt-level = 3
 lto = "thin"
