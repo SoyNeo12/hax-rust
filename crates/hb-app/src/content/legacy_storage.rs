@@ -70,6 +70,148 @@ fn legacy_dirs() -> Vec<PathBuf> {
     found.into_iter().map(|(_, path)| path).collect()
 }
 
+pub struct BrowserAuth {
+    pub source: String,
+    pub key: String,
+    pub settings: Vec<(String, String)>,
+}
+
+pub fn import_auth_from_browsers() -> Option<BrowserAuth> {
+    let mut browsers = browser_dirs();
+    browsers.sort_by(|a, b| b.2.cmp(&a.2));
+    let sources = browsers
+        .into_iter()
+        .map(|(source, path, _)| (source, path))
+        .chain(panda_app_dirs());
+    sources.into_iter().find_map(|(source, path)| {
+        auth_from_dir(&path).map(|(key, settings)| BrowserAuth {
+            source,
+            key,
+            settings,
+        })
+    })
+}
+
+fn auth_from_dir(path: &Path) -> Option<(String, Vec<(String, String)>)> {
+    let (entries, _) = read_entries(path);
+    let key = entries
+        .get("player_auth_key")
+        .or_else(|| entries.get("auth"))?
+        .trim()
+        .to_string();
+    hb_net::auth::PlayerAuthIdentity::from_idkey(&key).ok()?;
+    let settings = entries
+        .into_iter()
+        .filter(|(name, _)| shared_haxball_key(name))
+        .collect();
+    Some((key, settings))
+}
+
+fn shared_haxball_key(key: &str) -> bool {
+    matches!(
+        key,
+        "player_name"
+            | "player_keys"
+            | "avatar"
+            | "sound_main"
+            | "sound_volume"
+            | "view_mode"
+            | "chat_height"
+            | "chat_focus_height"
+            | "fps_limit"
+            | "resolution_scale"
+            | "sound_chat"
+            | "sound_highlight"
+            | "sound_crowd"
+            | "team_colors"
+            | "show_indicators"
+            | "show_avatars"
+            | "extrapolation"
+    )
+}
+
+fn panda_app_dirs() -> Vec<(String, PathBuf)> {
+    let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    let candidates = [
+        local.join("PandaApp/profile/Default/Local Storage"),
+        local.join("PandaApp/profile/EBWebView/Default/Local Storage"),
+    ];
+    let mut found: Vec<(String, PathBuf, SystemTime)> = candidates
+        .into_iter()
+        .filter(|path| path.is_dir())
+        .map(|path| ("Panda App".to_string(), path.clone(), database_time(&path)))
+        .collect();
+    found.sort_by(|a, b| b.2.cmp(&a.2));
+    found
+        .into_iter()
+        .map(|(name, path, _)| (name, path))
+        .collect()
+}
+
+fn browser_dirs() -> Vec<(String, PathBuf, SystemTime)> {
+    let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    let roaming = std::env::var_os("APPDATA").map(PathBuf::from);
+    let mut roots: Vec<(&str, PathBuf)> = vec![
+        ("Chrome", local.join("Google/Chrome/User Data")),
+        ("Chrome Beta", local.join("Google/Chrome Beta/User Data")),
+        ("Chrome Dev", local.join("Google/Chrome Dev/User Data")),
+        ("Chrome Canary", local.join("Google/Chrome SxS/User Data")),
+        ("Edge", local.join("Microsoft/Edge/User Data")),
+        ("Edge Beta", local.join("Microsoft/Edge Beta/User Data")),
+        ("Edge Dev", local.join("Microsoft/Edge Dev/User Data")),
+        ("Brave", local.join("BraveSoftware/Brave-Browser/User Data")),
+        ("Brave Beta", local.join("BraveSoftware/Brave-Browser-Beta/User Data")),
+        ("Brave Nightly", local.join("BraveSoftware/Brave-Browser-Nightly/User Data")),
+        ("Chromium", local.join("Chromium/User Data")),
+        ("Thorium", local.join("Thorium/User Data")),
+        ("Vivaldi", local.join("Vivaldi/User Data")),
+        ("Yandex", local.join("Yandex/YandexBrowser/User Data")),
+    ];
+    if let Some(roaming) = roaming {
+        roots.push(("Opera", roaming.join("Opera Software/Opera Stable")));
+        roots.push(("Opera GX", roaming.join("Opera Software/Opera GX Stable")));
+    }
+
+    let mut found = Vec::new();
+    for (name, root) in roots {
+        if !root.is_dir() {
+            continue;
+        }
+        let direct = root.join("Local Storage");
+        if direct.is_dir() {
+            found.push((name.to_string(), direct.clone(), database_time(&direct)));
+            continue;
+        }
+        let Ok(profiles) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for profile in profiles.flatten() {
+            let path = profile.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let label = profile.file_name().to_string_lossy().to_string();
+            if label != "Default" && !label.starts_with("Profile ") {
+                continue;
+            }
+            let storage = path.join("Local Storage");
+            if !storage.join("leveldb").is_dir() {
+                continue;
+            }
+            found.push((
+                format!("{name} ({label})"),
+                storage.clone(),
+                database_time(&storage),
+            ));
+        }
+    }
+    found
+}
+
 fn database_time(dir: &Path) -> SystemTime {
     let dir = db_dir(dir);
     let mut newest = SystemTime::UNIX_EPOCH;

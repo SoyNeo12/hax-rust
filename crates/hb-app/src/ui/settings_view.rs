@@ -5,7 +5,9 @@ use crate::content::field_presets::FIELD_PRESETS;
 use super::paint::{self, Ui};
 use super::screens::{self, Canvas};
 use super::theme_editor::{self, ThemeEditorAction};
-use super::{anim, countries, theme, Action, Dialog, Focus, Shell, INPUT_ACTIONS};
+use super::{
+    anim, countries, theme, Action, AuthEditorState, Dialog, Focus, Shell, INPUT_ACTIONS,
+};
 
 fn cover_source(texture: &Texture2D, box_w: f32, box_h: f32) -> Rect {
     cover_source_size(texture.width(), texture.height(), box_w, box_h)
@@ -23,13 +25,14 @@ fn cover_source_size(tex_w: f32, tex_h: f32, box_w: f32, box_h: f32) -> Rect {
     )
 }
 
-const SETTINGS_TABS: [&str; 8] = [
+const SETTINGS_TABS: [&str; 9] = [
     "Vídeo",
     "Sonido",
     "Controles",
     "Visuales",
     "Temas",
     "Perfil",
+    "Auth",
     "Optimización",
     "Otros",
 ];
@@ -40,8 +43,9 @@ const SETTINGS_TAB_INPUT: usize = 2;
 const SETTINGS_TAB_VISUALS: usize = 3;
 pub(super) const SETTINGS_TAB_THEMES: usize = 4;
 pub(super) const SETTINGS_TAB_PROFILE: usize = 5;
-const SETTINGS_TAB_OPTIM: usize = 6;
-const SETTINGS_TAB_MISC: usize = 7;
+pub(super) const SETTINGS_TAB_AUTH: usize = 6;
+const SETTINGS_TAB_OPTIM: usize = 7;
+const SETTINGS_TAB_MISC: usize = 8;
 
 const SETTINGS_VIEWMODES: [&str; 9] = [
     "Dynamic",
@@ -736,6 +740,7 @@ fn settings_nav_icon(c: &mut Canvas, index: usize, cx: f32, cy: f32, color: Colo
         SETTINGS_TAB_VISUALS => paint::svg_icon::VISUALES,
         SETTINGS_TAB_THEMES => paint::svg_icon::THEMES,
         SETTINGS_TAB_PROFILE => paint::svg_icon::PERFIL,
+        SETTINGS_TAB_AUTH => paint::svg_icon::GENERIC,
         SETTINGS_TAB_OPTIM => paint::svg_icon::OPTIM,
         _ => paint::svg_icon::MISC,
     };
@@ -779,7 +784,8 @@ pub fn settings_dialog(shell: &Shell, c: &mut Canvas) {
         p.ACCENT_BRIGHT,
         p.ACCENT,
     );
-    let compact = w < 630.0 || h < 160.0 + 8.0 * (m.tab_h() + 2.0);
+    let compact =
+        w < 630.0 || h < 160.0 + SETTINGS_TABS.len() as f32 * (m.tab_h() + 2.0) + 54.0;
     let head_h = if compact { 45.0 } else { 66.0 };
     let nav_w = if compact { 0.0 } else { 190.0 };
     let nav_y = y + head_h;
@@ -814,7 +820,11 @@ pub fn settings_dialog(shell: &Shell, c: &mut Canvas) {
         );
         c.ui.fill_rect(x + nav_w - 1., nav_y, 1., nav_h, settings_line());
     }
-    let tab_w = if compact { (w - 12.) / 8. } else { nav_w - 20. };
+    let tab_w = if compact {
+        (w - 12.) / SETTINGS_TABS.len() as f32
+    } else {
+        nav_w - 20.
+    };
     let mut by = nav_y + 32.;
     for (index, label) in SETTINGS_TABS.iter().enumerate() {
         if !compact && matches!(index, 0 | 3 | 6) {
@@ -903,6 +913,7 @@ pub fn settings_dialog(shell: &Shell, c: &mut Canvas) {
         SETTINGS_TAB_VISUALS => settings_visuals_tab(shell, c, content_x, content_w, &mut cursor),
         SETTINGS_TAB_THEMES => settings_themes_tab(shell, c, content_x, content_w, &mut cursor),
         SETTINGS_TAB_PROFILE => settings_profile_tab(shell, c, content_x, content_w, &mut cursor),
+        SETTINGS_TAB_AUTH => settings_auth_tab(shell, c, content_x, content_w, &mut cursor),
         SETTINGS_TAB_OPTIM => settings_optim_tab(shell, c, content_x, content_w, &mut cursor),
         _ => settings_misc_tab(shell, c, content_x, content_w, &mut cursor),
     }
@@ -1313,31 +1324,547 @@ fn settings_misc_tab(shell: &Shell, c: &mut Canvas, x: f32, w: f32, cursor: &mut
     };
     settings_button(c, x, cursor.y, bw, m.ctl, m.fs, label, action, false);
     cursor.y += m.ctl + m.gap;
+}
 
-    settings_group(c, x, w, cursor, "AUTH DE HAXBALL");
-    let auth_hint = match (&shell.auth_key, shell.auth_key_error) {
-        (Some(key), _) => format!(
-            "Vinculada · {} · firma el reto al entrar",
-            crate::content::auth::label(key)
-        ),
-        (None, true) => "La clave guardada no es válida · importa otra o genera una nueva".into(),
-        (None, false) => "Sin clave · importa una identidad o genera una nueva".into(),
-    };
-    settings_media_row(
-        c,
+fn wrap_chars(c: &Canvas, text: &str, width: f32, size: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for ch in text.chars() {
+        let mut candidate = current.clone();
+        candidate.push(ch);
+        if !current.is_empty() && c.ui.width(&candidate, size, false) > width {
+            lines.push(std::mem::take(&mut current));
+            current.push(ch);
+        } else {
+            current = candidate;
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+fn auth_field_lines(c: &Canvas, width: f32, label: &str, value: &str, size: f32) -> usize {
+    if c.ui.width_semibold(label, size) + c.ui.width(value, size, false) <= width {
+        1
+    } else {
+        1 + wrap_chars(c, value, width, size).len()
+    }
+}
+
+fn auth_field(
+    c: &mut Canvas,
+    x: f32,
+    y: f32,
+    width: f32,
+    label: &str,
+    value: &str,
+    size: f32,
+    line_h: f32,
+    value_color: Color,
+) -> f32 {
+    let label_w = c.ui.width_semibold(label, size);
+    if label_w + c.ui.width(value, size, false) <= width {
+        c.ui.text_semibold(
+            label,
+            x,
+            paint::baseline(y, line_h, size),
+            size,
+            theme::get().TEXT_MID,
+        );
+        c.ui.text(
+            value,
+            x + label_w,
+            paint::baseline(y, line_h, size),
+            size,
+            value_color,
+            false,
+        );
+        y + line_h
+    } else {
+        c.ui.text_semibold(
+            label,
+            x,
+            paint::baseline(y, line_h, size),
+            size,
+            theme::get().TEXT_MID,
+        );
+        let mut ly = y + line_h;
+        for line in wrap_chars(c, value, width, size) {
+            c.ui.text(
+                &line,
+                x,
+                paint::baseline(ly, line_h, size),
+                size,
+                value_color,
+                false,
+            );
+            ly += line_h;
+        }
+        ly
+    }
+}
+
+fn auth_button_rows(c: &Canvas, buttons: &[(&str, Action, bool)], inner_w: f32) -> usize {
+    let mut rows = 1usize;
+    let mut row_w = 0.0;
+    for (index, (label, _, _)) in buttons.iter().enumerate() {
+        let bw = c.ui.width_semibold(label, 12.5) + 28.0;
+        let gap = if row_w > 0.0 { 8.0 } else { 0.0 };
+        if index > 0 && row_w + gap + bw > inner_w {
+            rows += 1;
+            row_w = bw;
+        } else {
+            row_w += gap + bw;
+        }
+    }
+    rows
+}
+
+fn auth_buttons_h(rows: usize, m: SettingsMetrics) -> f32 {
+    rows as f32 * m.ctl + (rows.saturating_sub(1)) as f32 * 6.0
+}
+
+fn auth_draw_buttons(
+    c: &mut Canvas,
+    x: f32,
+    w: f32,
+    y: f32,
+    m: SettingsMetrics,
+    buttons: &[(&str, Action, bool)],
+) {
+    let mut bx = x + m.pad_x;
+    let mut by = y;
+    for (label, action, ghost) in buttons {
+        let bw = c.ui.width_semibold(label, 12.5) + 28.0;
+        if bx > x + m.pad_x && bx + bw > x + w - m.pad_x {
+            bx = x + m.pad_x;
+            by += m.ctl + 6.0;
+        }
+        settings_button(c, bx, by, bw, m.ctl, m.fs, label, action.clone(), *ghost);
+        bx += bw + 8.0;
+    }
+}
+
+fn auth_add_button(c: &mut Canvas, x: f32, y: f32, size: f32, enabled: bool) {
+    let hover = enabled && c.hovered(x, y, size, size);
+    let p = theme::get();
+    c.ui.fill_round(
         x,
+        y,
+        size,
+        size,
+        9.0,
+        if hover { p.accent(0.18) } else { p.INPUT_SOFT },
+    );
+    c.ui.stroke_round(
+        x,
+        y,
+        size,
+        size,
+        9.0,
+        1.0,
+        if hover {
+            p.accent(0.55)
+        } else {
+            settings_line()
+        },
+    );
+    let ink = if enabled {
+        if hover {
+            p.ACCENT_BRIGHT
+        } else {
+            p.TEXT_HEAD
+        }
+    } else {
+        p.TEXT_DIM
+    };
+    c.ui.icon_centered(
+        paint::icon::PLUS,
+        x + size / 2.0,
+        paint::baseline(y, size, 14.0),
+        14.0,
+        ink,
+    );
+    if enabled {
+        c.hit(x, y, size, size, Action::NewAuthProfile);
+    }
+}
+
+fn auth_input(
+    c: &mut Canvas,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    fs: f32,
+    text: &str,
+    placeholder: &str,
+    focused: bool,
+    action: Action,
+) {
+    let empty = text.is_empty();
+    c.ui.fill_round(x, y, w, h, 9.0, theme::get().INPUT_SOFT);
+    c.ui.stroke_round(
+        x,
+        y,
         w,
-        cursor,
-        "Identidad HaxBall",
-        &auth_hint,
-        &[
-            ("Copiar", Action::CopyAuthKey, false),
-            ("Importar", Action::ImportAuthKey, false),
-            ("Generar nueva", Action::GenerateAuthKey, true),
-        ],
-        false,
+        h,
+        9.0,
+        1.0,
+        if focused {
+            theme::get().ACCENT
+        } else {
+            settings_line()
+        },
+    );
+    let shown = if empty { placeholder } else { text };
+    let color = if empty {
+        theme::get().TEXT_DIM
+    } else {
+        theme::get().TEXT
+    };
+    c.ui.text(
+        &c.ui.truncate(shown, (w - 16.0).max(0.0), fs, false),
+        x + 8.0,
+        paint::baseline(y, h, fs),
+        fs,
+        color,
         false,
     );
+    c.hit(x, y, w, h, action);
+}
+
+fn settings_auth_tab(shell: &Shell, c: &mut Canvas, x: f32, w: f32, cursor: &mut SettingsCursor) {
+    let m = cursor.m;
+    settings_group(c, x, w, cursor, "PERFILES DE AUTH");
+
+    let row_h = m.ctl;
+    let y = cursor.y;
+    let count = shell.auth_profiles.list.len();
+    let hint = format!(
+        "{count}/{} perfiles · el perfil activo define tus ajustes",
+        crate::content::auth::MAX_PROFILES
+    );
+    c.ui.text(
+        &c.ui.truncate(&hint, (w - m.pad_x * 2.0 - 44.0).max(0.0), m.hint, false),
+        x + m.pad_x,
+        paint::baseline(y, row_h, m.hint),
+        m.hint,
+        theme::get().TEXT_DIM,
+        false,
+    );
+    auth_add_button(
+        c,
+        x + w - m.pad_x - row_h,
+        y,
+        row_h,
+        count < crate::content::auth::MAX_PROFILES && shell.auth_editor.is_none(),
+    );
+    cursor.y += row_h + m.gap;
+
+    if let Some(editor) = shell.auth_editor.as_ref() {
+        if editor.id.is_none() {
+            auth_editor_card(c, x, w, cursor, shell, editor);
+        }
+    }
+
+    for profile in &shell.auth_profiles.list {
+        let editing = shell
+            .auth_editor
+            .as_ref()
+            .is_some_and(|editor| editor.id.as_deref() == Some(profile.id.as_str()));
+        if editing {
+            if let Some(editor) = shell.auth_editor.as_ref() {
+                auth_editor_card(c, x, w, cursor, shell, editor);
+            }
+        } else {
+            auth_profile_card(c, x, w, cursor, shell, profile);
+        }
+    }
+}
+
+fn auth_profile_card(
+    c: &mut Canvas,
+    x: f32,
+    w: f32,
+    cursor: &mut SettingsCursor,
+    shell: &Shell,
+    profile: &crate::content::auth::AuthProfile,
+) {
+    let m = cursor.m;
+    let inner_w = w - m.pad_x * 2.0;
+    let size = m.hint;
+    let line_h = size * 1.55;
+    let active = shell.auth_profiles.active == profile.id;
+    let multiple = shell.auth_profiles.list.len() > 1;
+    let public = if profile.id.is_empty() {
+        "—"
+    } else {
+        profile.id.as_str()
+    };
+    let private = if profile.key.is_empty() {
+        "Sin clave"
+    } else {
+        profile.key.as_str()
+    };
+    let name_label = "Nombre: ";
+    let public_label = "PUBLIC ID: ";
+    let private_label = "PRIVATE KEY (no compartir a nadie): ";
+    let text_lines = auth_field_lines(c, inner_w, name_label, &profile.name, size)
+        + auth_field_lines(c, inner_w, public_label, public, size)
+        + auth_field_lines(c, inner_w, private_label, private, size);
+
+    let header_h = m.ctl;
+    let buttons: &[(&str, Action, bool)] = &[
+        ("Copiar", Action::CopyAuthProfile(profile.id.clone()), false),
+        ("Editar", Action::EditAuthProfile(profile.id.clone()), false),
+        (
+            "Navegador",
+            Action::BrowserAuthProfile(profile.id.clone()),
+            false,
+        ),
+        (
+            "Generar nueva",
+            Action::GenerateAuthProfile(profile.id.clone()),
+            true,
+        ),
+    ];
+    let rows = auth_button_rows(c, buttons, inner_w);
+    let h = m.pad_y * 2.0
+        + header_h
+        + 4.0
+        + text_lines as f32 * line_h
+        + 8.0
+        + auth_buttons_h(rows, m);
+    let y = cursor.y;
+    settings_card_box(c, x, y, w, h, false);
+
+    let hy = y + m.pad_y;
+    c.ui.text_semibold(
+        if active { "PERFIL ACTIVO" } else { "PERFIL" },
+        x + m.pad_x,
+        paint::baseline(hy, header_h, m.title),
+        m.title,
+        if active {
+            theme::get().ACCENT_BRIGHT
+        } else {
+            theme::get().TEXT_DIM
+        },
+    );
+
+    if multiple {
+        let switch_w = 38.0;
+        let switch_x = x + w - m.pad_x - switch_w;
+        let switch_y = hy + (header_h - 22.0) / 2.0;
+        settings_switch(c, switch_x, switch_y, &profile.id, active);
+        c.hit(
+            switch_x,
+            switch_y - 4.0,
+            switch_w,
+            30.0,
+            Action::ActivateAuthProfile(profile.id.clone()),
+        );
+
+        let x_size = 18.0;
+        let x_x = switch_x - 10.0 - x_size;
+        let x_y = hy + (header_h - x_size) / 2.0;
+        let hover = c.hovered(x_x, x_y, x_size, x_size);
+        c.ui.icon_centered(
+            paint::icon::CANCEL,
+            x_x + x_size / 2.0,
+            paint::baseline(x_y, x_size, 12.0),
+            12.0,
+            if hover {
+                theme::get().RED_A
+            } else {
+                theme::get().TEXT_DIM
+            },
+        );
+        c.hit(
+            x_x - 2.0,
+            x_y - 2.0,
+            x_size + 4.0,
+            x_size + 4.0,
+            Action::DeleteAuthProfile(profile.id.clone()),
+        );
+    }
+
+    let mut ty = hy + header_h + 4.0;
+    ty = auth_field(
+        c,
+        x + m.pad_x,
+        ty,
+        inner_w,
+        name_label,
+        &profile.name,
+        size,
+        line_h,
+        theme::get().TEXT_HEAD,
+    );
+    ty = auth_field(
+        c,
+        x + m.pad_x,
+        ty,
+        inner_w,
+        public_label,
+        public,
+        size,
+        line_h,
+        if public == "—" {
+            theme::get().TEXT_DIM
+        } else {
+            theme::get().TEXT_HEAD
+        },
+    );
+    ty = auth_field(
+        c,
+        x + m.pad_x,
+        ty,
+        inner_w,
+        private_label,
+        private,
+        size,
+        line_h,
+        if profile.key.is_empty() {
+            theme::get().TEXT_DIM
+        } else {
+            theme::get().TEXT
+        },
+    );
+
+    ty += 8.0;
+    auth_draw_buttons(c, x, w, ty, m, buttons);
+    cursor.y += h + m.gap;
+}
+
+fn auth_editor_card(
+    c: &mut Canvas,
+    x: f32,
+    w: f32,
+    cursor: &mut SettingsCursor,
+    shell: &Shell,
+    editor: &AuthEditorState,
+) {
+    let m = cursor.m;
+    let inner_w = w - m.pad_x * 2.0;
+    let size = m.hint;
+    let line_h = size * 1.55;
+    let creating = editor.id.is_none();
+    let public = shell
+        .auth_key_input
+        .trim()
+        .trim_matches(|ch| ch == '"' || ch == '\'')
+        .split('.')
+        .nth(1)
+        .filter(|segment| !segment.is_empty())
+        .unwrap_or("—");
+    let public_label = "PUBLIC ID: ";
+    let public_lines = auth_field_lines(c, inner_w, public_label, public, size);
+
+    let header_h = m.ctl;
+    let buttons: &[(&str, Action, bool)] = &[
+        ("Generar", Action::GenerateEditorAuth, false),
+        ("Cancelar", Action::CancelAuthProfile, true),
+        ("Guardar", Action::SaveAuthProfile, false),
+    ];
+    let rows = auth_button_rows(c, buttons, inner_w);
+    let h = m.pad_y * 2.0
+        + header_h
+        + 4.0
+        + line_h
+        + m.ctl
+        + 8.0
+        + public_lines as f32 * line_h
+        + 8.0
+        + line_h
+        + m.ctl
+        + 8.0
+        + auth_buttons_h(rows, m);
+    let y = cursor.y;
+    settings_card_box(c, x, y, w, h, true);
+
+    let hy = y + m.pad_y;
+    c.ui.text_semibold(
+        if creating {
+            "NUEVO PERFIL"
+        } else {
+            "EDITAR PERFIL"
+        },
+        x + m.pad_x,
+        paint::baseline(hy, header_h, m.title),
+        m.title,
+        theme::get().ACCENT_BRIGHT,
+    );
+
+    let mut ty = hy + header_h + 4.0;
+    c.ui.text_semibold(
+        "Nombre",
+        x + m.pad_x,
+        paint::baseline(ty, line_h, size),
+        size,
+        theme::get().TEXT_MID,
+    );
+    ty += line_h;
+    auth_input(
+        c,
+        x + m.pad_x,
+        ty,
+        inner_w,
+        m.ctl,
+        m.fs,
+        &editor.name,
+        "Nombre del perfil",
+        shell.focus == Focus::AuthName,
+        Action::Focus(Focus::AuthName),
+    );
+    ty += m.ctl + 8.0;
+
+    ty = auth_field(
+        c,
+        x + m.pad_x,
+        ty,
+        inner_w,
+        public_label,
+        public,
+        size,
+        line_h,
+        if public == "—" {
+            theme::get().TEXT_DIM
+        } else {
+            theme::get().TEXT_HEAD
+        },
+    );
+    ty += 8.0;
+
+    c.ui.text_semibold(
+        "Private key",
+        x + m.pad_x,
+        paint::baseline(ty, line_h, size),
+        size,
+        theme::get().TEXT_MID,
+    );
+    ty += line_h;
+    auth_input(
+        c,
+        x + m.pad_x,
+        ty,
+        inner_w,
+        m.ctl,
+        m.fs,
+        &shell.auth_key_input,
+        "Pegá tu private key (idkey...)",
+        shell.focus == Focus::AuthKey,
+        Action::Focus(Focus::AuthKey),
+    );
+    ty += m.ctl + 8.0;
+
+    auth_draw_buttons(c, x, w, ty, m, buttons);
+    cursor.y += h + m.gap;
 }
 
 fn settings_visuals_tab(

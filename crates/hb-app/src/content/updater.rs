@@ -275,7 +275,7 @@ fn install(release: &Release, progress: &Arc<Mutex<Progress>>) -> Result<(), Str
         .arg(&root)
         .arg(&install_dir)
         .arg(std::process::id().to_string());
-    hide_window(&mut command);
+    crate::platform::hide_window(&mut command);
     command
         .spawn()
         .map_err(|error| format!("no se pudo iniciar el instalador: {error}"))?;
@@ -325,13 +325,10 @@ fn download(
 }
 
 fn extract(package: &Path, stage: &Path) -> Result<(), String> {
-    let tar = Command::new("tar")
-        .arg("-xf")
-        .arg(package)
-        .arg("-C")
-        .arg(stage)
-        .output();
-    if tar.is_ok_and(|output| output.status.success()) {
+    let mut tar = Command::new("tar");
+    tar.arg("-xf").arg(package).arg("-C").arg(stage);
+    crate::platform::hide_window(&mut tar);
+    if tar.output().is_ok_and(|output| output.status.success()) {
         return Ok(());
     }
     let script = format!(
@@ -339,10 +336,10 @@ fn extract(package: &Path, stage: &Path) -> Result<(), String> {
         quote(package),
         quote(stage)
     );
-    let powershell = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output();
-    match powershell {
+    let mut powershell = Command::new("powershell");
+    powershell.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    crate::platform::hide_window(&mut powershell);
+    match powershell.output() {
         Ok(output) if output.status.success() => Ok(()),
         _ => Err("no se pudo extraer el zip".to_string()),
     }
@@ -391,18 +388,12 @@ fn quote(path: &Path) -> String {
     path.to_string_lossy().replace('\'', "''")
 }
 
-fn hide_window(command: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(CREATE_NO_WINDOW);
-}
-
 pub fn run_update_helper(stage: &Path, install: &Path, pid: u32) -> Result<(), String> {
     wait_for(pid);
     copy_tree(stage, install)?;
     let exe = install.join("panda-hb.exe");
     let mut command = Command::new(&exe);
-    hide_window(&mut command);
+    crate::platform::hide_window(&mut command);
     command
         .spawn()
         .map_err(|error| format!("no se pudo abrir el juego: {error}"))?;
@@ -470,9 +461,10 @@ fn wait_for(pid: u32) {
 
 #[cfg(windows)]
 fn process_running(pid: u32) -> bool {
-    let output = Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-        .output();
+    let mut command = Command::new("tasklist");
+    command.args(["/FI", &format!("PID eq {pid}"), "/NH"]);
+    crate::platform::hide_window(&mut command);
+    let output = command.output();
     output.is_ok_and(|output| {
         String::from_utf8_lossy(&output.stdout).contains(&pid.to_string())
     })

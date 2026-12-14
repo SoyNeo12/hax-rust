@@ -1,5 +1,6 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use super::SettingsState;
 use crate::content::local_storage as storage;
@@ -31,6 +32,46 @@ impl Default for PersistentState {
             volume: 1.0,
             header_hidden: false,
         }
+    }
+}
+
+const PROFILE_EXTRA_KEYS: &[&str] = &[
+    "extrapolation",
+    "pandaFakePing",
+    "avatar",
+    "pandaTag",
+    "pandaTagStyle",
+    "pandaColCard",
+    "pandaFieldBgPreset",
+];
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ProfileSnapshot {
+    #[serde(default)]
+    pub state: PersistentState,
+    #[serde(default)]
+    pub extra: BTreeMap<String, String>,
+}
+
+impl ProfileSnapshot {
+    pub fn capture(state: PersistentState) -> Self {
+        let extra = PROFILE_EXTRA_KEYS
+            .iter()
+            .filter_map(|key| storage::get(key).map(|value| ((*key).to_string(), value)))
+            .collect();
+        Self { state, extra }
+    }
+
+    pub fn apply(&self) {
+        save(&self.state);
+        storage::edit(|edit| {
+            for key in PROFILE_EXTRA_KEYS {
+                edit.remove(key);
+            }
+            for (key, value) in &self.extra {
+                edit.set(key, value.clone());
+            }
+        });
     }
 }
 

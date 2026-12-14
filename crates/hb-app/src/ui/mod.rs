@@ -179,6 +179,8 @@ pub enum Focus {
     RoomSearch,
     ProfileSearch,
     FakePing,
+    AuthName,
+    AuthKey,
     MusicQuery,
 
     MusicDialog,
@@ -413,6 +415,12 @@ pub struct SimpleDialogState {
     pub affirmative: Option<Action>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct AuthEditorState {
+    pub id: Option<String>,
+    pub name: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ImageEditorDrag {
     Zoom,
@@ -522,10 +530,18 @@ pub enum Action {
     },
     SettingsTab(usize),
     ClearFakePing,
-    CopyAuthKey,
-    ImportAuthKey,
-    GenerateAuthKey,
-    ConfirmGenerateAuthKey,
+    NewAuthProfile,
+    EditAuthProfile(String),
+    SaveAuthProfile,
+    CancelAuthProfile,
+    GenerateEditorAuth,
+    ActivateAuthProfile(String),
+    DeleteAuthProfile(String),
+    ConfirmDeleteAuthProfile(String),
+    CopyAuthProfile(String),
+    BrowserAuthProfile(String),
+    GenerateAuthProfile(String),
+    ConfirmGenerateAuthProfile(String),
     ThemeSub(usize),
 
     SelectTheme(String),
@@ -1127,6 +1143,12 @@ pub struct Shell {
 
     pub auth_key_error: bool,
 
+    pub auth_key_input: String,
+
+    pub auth_profiles: crate::content::auth::AuthProfiles,
+
+    pub auth_editor: Option<AuthEditorState>,
+
     pub sfx: crate::content::sfx::SfxPlayer,
     hits: Vec<Hit>,
     stadiums: Vec<StadiumChoice>,
@@ -1204,13 +1226,28 @@ impl Shell {
         );
 
         let saved = settings_store::load();
-        let nickname = saved.nickname.clone();
+        let saved_nickname = saved.nickname.clone();
         let fake_ping = crate::content::local_storage::get("pandaFakePing")
             .and_then(|value| parse_fake_ping(&value, 99_999_999));
         let fake_ping_input = fake_ping.map(|value| value.to_string()).unwrap_or_default();
-        let (auth_key, auth_key_error) = match crate::content::auth::load() {
-            Ok(key) => (key, false),
-            Err(_) => (None, true),
+        let auth_profiles = crate::content::auth::ensure_profiles(&saved_nickname);
+        let nickname = auth_profiles
+            .active_profile()
+            .map(|profile| profile.name.clone())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(saved_nickname);
+        let (auth_key, auth_key_error) = match auth_profiles.active_profile() {
+            Some(profile) => match crate::content::auth::validate(&profile.key) {
+                Ok(key) => {
+                    let _ = crate::content::auth::save(key.as_str());
+                    (Some(key), false)
+                }
+                Err(_) => (None, true),
+            },
+            None => match crate::content::auth::load() {
+                Ok(key) => (key, false),
+                Err(_) => (None, true),
+            },
         };
         let stats = load_cached_stats();
         let mut card = CardRuntime::new();
@@ -1312,6 +1349,9 @@ impl Shell {
             fake_ping_input,
             auth_key,
             auth_key_error,
+            auth_key_input: String::new(),
+            auth_profiles,
+            auth_editor: None,
             sfx: crate::content::sfx::SfxPlayer::new(),
             hits: Vec::new(),
             stadium_index: 0,
@@ -3969,6 +4009,8 @@ impl Shell {
                 self.apply(Action::ProfileSearch);
             }
             Focus::FakePing => self.commit_fake_ping(),
+            Focus::AuthName => self.focus = Focus::AuthKey,
+            Focus::AuthKey => self.apply(Action::SaveAuthProfile),
             Focus::MusicQuery => self.apply(Action::Music(MusicUiAction::Search)),
             Focus::MusicDialog => self.apply(Action::Music(MusicUiAction::ConfirmDialog)),
             Focus::CardName
@@ -4089,6 +4131,14 @@ impl Shell {
                 self.fake_ping_input.pop();
                 self.commit_fake_ping();
             }
+            Focus::AuthKey => {
+                self.auth_key_input.pop();
+            }
+            Focus::AuthName => {
+                if let Some(editor) = &mut self.auth_editor {
+                    editor.name.pop();
+                }
+            }
             Focus::MusicQuery => {
                 self.music.query.pop();
                 self.music.note_query_changed();
@@ -4193,6 +4243,18 @@ impl Shell {
                 {
                     self.fake_ping_input.push(ch);
                     self.commit_fake_ping();
+                }
+            }
+            Focus::AuthKey => {
+                if self.auth_key_input.chars().count() < 1024 {
+                    self.auth_key_input.push(ch);
+                }
+            }
+            Focus::AuthName => {
+                if let Some(editor) = &mut self.auth_editor {
+                    if editor.name.encode_utf16().count() + ch.len_utf16() <= layout::NICK_UNITS {
+                        editor.name.push(ch);
+                    }
                 }
             }
             Focus::MusicQuery => {
@@ -5863,6 +5925,15 @@ impl Shell {
         }
     }
 
+    pub fn auth_paste(&mut self, text: &str) {
+        let text = text.trim().trim_matches(|c| c == '"' || c == '\'');
+        self.auth_key_input = text
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(1024)
+            .collect();
+    }
+
     fn load_stadium(&mut self) {
         let Some(path) = crate::platform::pick_stadium_file() else {
             return;
@@ -6162,6 +6233,8 @@ impl Shell {
                 self.focus = Focus::None;
                 self.settings.press_key = None;
                 self.select = None;
+                self.auth_editor = None;
+                self.auth_key_input.clear();
             }
             Action::LeaveGame => self.exit_to_directory(),
             Action::ResetPositions => {
@@ -6329,7 +6402,14 @@ impl Shell {
             }
             Action::SettingsTab(tab) => {
                 self.profile_panel = ProfilePanel::Closed;
-                self.settings.tab = tab.min(7);
+                self.settings.tab = tab.min(8);
+                if self.settings.tab != settings_view::SETTINGS_TAB_AUTH {
+                    self.auth_editor = None;
+                    self.auth_key_input.clear();
+                    if matches!(self.focus, Focus::AuthName | Focus::AuthKey) {
+                        self.focus = Focus::None;
+                    }
+                }
                 self.reset_settings_scroll();
                 self.select = None;
                 if self.settings.tab == settings_view::SETTINGS_TAB_PROFILE {
@@ -6341,46 +6421,204 @@ impl Shell {
                 self.fake_ping_input.clear();
                 crate::content::local_storage::remove("pandaFakePing");
             }
-            Action::CopyAuthKey => match self.auth_key.as_ref() {
-                Some(key) => {
-                    crate::platform::clipboard_set(key.as_str());
-                    self.toast("AUTH DE HAXBALL copiada al portapapeles.");
-                }
-                None => self.toast("No hay una clave AUTH válida para copiar."),
-            },
-            Action::ImportAuthKey => {
-                if let Some(text) = crate::platform::clipboard_get() {
-                    let text = text.trim().trim_matches(|c| c == '"' || c == '\'');
-                    match crate::content::auth::save(text) {
-                        Ok(key) => {
-                            self.auth_key = Some(key);
-                            self.auth_key_error = false;
-                            self.toast("AUTH DE HAXBALL importada.");
-                        }
-                        Err(error) => self.toast(format!("Clave AUTH no válida: {error}")),
+            Action::CopyAuthProfile(id) => {
+                match self
+                    .auth_profiles
+                    .list
+                    .iter()
+                    .find(|profile| profile.id == id)
+                {
+                    Some(profile) => {
+                        crate::platform::clipboard_set(&profile.key);
+                        self.toast("Private key copiada al portapapeles.");
                     }
-                } else {
-                    self.toast("No se pudo leer el portapapeles.");
+                    None => self.toast("Ese perfil ya no existe."),
                 }
             }
-            Action::GenerateAuthKey => {
-                if self.auth_key.is_some() || self.auth_key_error {
+            Action::NewAuthProfile => {
+                if self.auth_editor.is_some() {
+                    return;
+                }
+                if self.auth_profiles.list.len() >= crate::content::auth::MAX_PROFILES {
+                    self.toast("Máximo 4 perfiles de auth.");
+                } else {
+                    self.auth_editor = Some(AuthEditorState {
+                        id: None,
+                        name: self.nickname.clone(),
+                    });
+                    self.auth_key_input.clear();
+                    self.focus = Focus::AuthName;
+                    self.reset_settings_scroll();
+                }
+            }
+            Action::EditAuthProfile(id) => {
+                if let Some(profile) = self
+                    .auth_profiles
+                    .list
+                    .iter()
+                    .find(|profile| profile.id == id)
+                {
+                    self.auth_key_input = profile.key.clone();
+                    self.auth_editor = Some(AuthEditorState {
+                        id: Some(id),
+                        name: profile.name.clone(),
+                    });
+                    self.focus = Focus::AuthKey;
+                    self.reset_settings_scroll();
+                }
+            }
+            Action::SaveAuthProfile => self.save_auth_profile(),
+            Action::GenerateEditorAuth => {
+                let key = crate::content::auth::fresh();
+                self.auth_key_input = key.as_str().to_string();
+                self.focus = Focus::AuthKey;
+                self.toast("Nueva auth generada.");
+            }
+            Action::CancelAuthProfile => {
+                self.auth_editor = None;
+                self.auth_key_input.clear();
+                self.focus = Focus::None;
+            }
+            Action::ActivateAuthProfile(id) => self.activate_auth_profile(&id),
+            Action::DeleteAuthProfile(id) => {
+                if self.auth_profiles.list.len() <= 1 {
+                    self.toast("Tiene que quedar al menos un perfil.");
+                } else {
                     self.simple = SimpleDialogState {
-                        title: "AUTH DE HAXBALL".into(),
-                        content: "Generar una clave nueva reemplaza tu identidad actual. Los servidores te verán como otro jugador.".into(),
-                        buttons: vec!["Cancelar".into(), "Generar nueva".into()],
-                        affirmative: Some(Action::ConfirmGenerateAuthKey),
+                        title: "Borrar perfil".into(),
+                        content: "Se va a borrar este perfil y su auth. Esta acción no se puede deshacer."
+                            .into(),
+                        buttons: vec!["Cancelar".into(), "Borrar".into()],
+                        affirmative: Some(Action::ConfirmDeleteAuthProfile(id)),
                     };
                     self.dialog = Dialog::Simple;
-                } else {
-                    self.apply(Action::ConfirmGenerateAuthKey);
                 }
             }
-            Action::ConfirmGenerateAuthKey => {
+            Action::ConfirmDeleteAuthProfile(id) => {
                 self.dialog = Dialog::None;
-                self.auth_key = Some(crate::content::auth::regenerate());
-                self.auth_key_error = false;
-                self.toast("Nueva identidad HaxBall generada.");
+                self.delete_auth_profile(&id);
+            }
+            Action::BrowserAuthProfile(id) => {
+                match crate::content::legacy_storage::import_auth_from_browsers() {
+                    Some(found) => match crate::content::auth::validate(&found.key) {
+                        Ok(key) => {
+                            let public = key.public_id().to_string();
+                            if self
+                                .auth_profiles
+                                .list
+                                .iter()
+                                .any(|profile| profile.id != id && profile.id == public)
+                            {
+                                self.toast("Esa auth ya está en otro perfil.");
+                                return;
+                            }
+                            let active = self.auth_profiles.active == id;
+                            let mut imported = false;
+                            if active {
+                                let mut pending = Vec::new();
+                                for (name, value) in found.settings {
+                                    if crate::content::local_storage::get(&name).is_none() {
+                                        pending.push((name, value));
+                                    }
+                                }
+                                if !pending.is_empty() {
+                                    crate::content::local_storage::edit(|edit| {
+                                        for (name, value) in pending {
+                                            if edit.get(&name).is_none() {
+                                                edit.set(&name, value);
+                                                imported = true;
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                            if imported {
+                                let tab = self.settings.tab;
+                                let refreshed = settings_store::load();
+                                self.settings = refreshed.settings;
+                                self.settings.tab = tab;
+                                self.favorite_rooms = refreshed.favorite_rooms;
+                                self.favorites_only = refreshed.favorites_only;
+                                self.country = refreshed.country;
+                                self.sound_on = refreshed.sound_on;
+                                self.show_fps = refreshed.show_fps;
+                                self.volume = refreshed.volume;
+                                self.header_hidden = refreshed.header_hidden;
+                                if !refreshed.nickname.is_empty() {
+                                    self.nickname = refreshed.nickname;
+                                }
+                                self.fake_ping =
+                                    crate::content::local_storage::get("pandaFakePing")
+                                        .and_then(|value| parse_fake_ping(&value, 99_999_999));
+                                self.fake_ping_input = self
+                                    .fake_ping
+                                    .map(|value| value.to_string())
+                                    .unwrap_or_default();
+                                self.live.extrapolation =
+                                    crate::content::local_storage::get("extrapolation")
+                                        .and_then(|value| value.parse::<i32>().ok())
+                                        .unwrap_or(0)
+                                        .clamp(-200, 1000) as f64
+                                        * 0.06;
+                            }
+                            if let Some(profile) =
+                                self.auth_profiles.list.iter_mut().find(|p| p.id == id)
+                            {
+                                profile.id = public.clone();
+                                profile.key = key.as_str().to_string();
+                            }
+                            if active {
+                                self.auth_profiles.active = public;
+                                let _ = crate::content::auth::save(key.as_str());
+                                self.auth_key = Some(key);
+                                self.auth_key_error = false;
+                                self.save_settings();
+                            }
+                            crate::content::auth::save_profiles(&self.auth_profiles);
+                            self.toast(if imported {
+                                format!(
+                                    "Auth importada desde {}. Reabrí la app para aplicar el resto de los datos.",
+                                    found.source
+                                )
+                            } else {
+                                format!("Auth importada desde {}.", found.source)
+                            });
+                        }
+                        Err(error) => self.toast(format!("Private key no válida: {error}")),
+                    },
+                    None => self.toast(
+                        "No se encontró HaxBall en los navegadores. Si están abiertos, cerralos y reintentá.",
+                    ),
+                }
+            }
+            Action::GenerateAuthProfile(id) => {
+                self.simple = SimpleDialogState {
+                    title: "Generar auth".into(),
+                    content:
+                        "Generar una auth nueva reemplaza la de este perfil. Los servidores lo verán como otro jugador."
+                            .into(),
+                    buttons: vec!["Cancelar".into(), "Generar nueva".into()],
+                    affirmative: Some(Action::ConfirmGenerateAuthProfile(id)),
+                };
+                self.dialog = Dialog::Simple;
+            }
+            Action::ConfirmGenerateAuthProfile(id) => {
+                self.dialog = Dialog::None;
+                let key = crate::content::auth::fresh();
+                let public = key.public_id().to_string();
+                let active = self.auth_profiles.active == id;
+                if let Some(profile) = self.auth_profiles.list.iter_mut().find(|p| p.id == id) {
+                    profile.id = public.clone();
+                    profile.key = key.as_str().to_string();
+                }
+                if active {
+                    self.auth_profiles.active = public;
+                    let _ = crate::content::auth::save(key.as_str());
+                    self.auth_key = Some(key);
+                    self.auth_key_error = false;
+                }
+                crate::content::auth::save_profiles(&self.auth_profiles);
+                self.toast("Nueva auth generada.");
             }
             Action::ThemeSub(sub) => {
                 self.settings.theme_sub = sub.min(2);
@@ -6985,8 +7223,8 @@ impl Shell {
         }
     }
 
-    fn save_settings(&self) {
-        settings_store::save(&settings_store::PersistentState {
+    fn persistent_state(&self) -> settings_store::PersistentState {
+        settings_store::PersistentState {
             settings: self.settings.clone(),
             favorite_rooms: self.favorite_rooms.clone(),
             favorites_only: self.favorites_only,
@@ -6996,7 +7234,226 @@ impl Shell {
             show_fps: self.show_fps,
             volume: self.volume,
             header_hidden: self.header_hidden,
+        }
+    }
+
+    fn save_settings(&mut self) {
+        let state = self.persistent_state();
+        settings_store::save(&state);
+        let active = self.auth_profiles.active.clone();
+        if let Some(profile) = self
+            .auth_profiles
+            .list
+            .iter_mut()
+            .find(|profile| profile.id == active)
+        {
+            let snapshot = settings_store::ProfileSnapshot::capture(state);
+            if let Ok(raw) = serde_json::to_string(&snapshot) {
+                profile.settings = raw;
+            }
+            profile.name = self.nickname.clone();
+            if let Some(key) = self.auth_key.as_ref() {
+                profile.key = key.as_str().to_string();
+            }
+        }
+        crate::content::auth::save_profiles(&self.auth_profiles);
+    }
+
+    fn save_auth_profile(&mut self) {
+        let Some(editor) = self.auth_editor.clone() else {
+            return;
+        };
+        let name = editor.name.trim().to_string();
+        if !layout::valid_nickname(&name) {
+            self.toast("El nombre del perfil no es válido.");
+            self.focus = Focus::AuthName;
+            return;
+        }
+        let text = self
+            .auth_key_input
+            .trim()
+            .trim_matches(|c| c == '"' || c == '\'');
+        let key = match crate::content::auth::validate(text) {
+            Ok(key) => key,
+            Err(error) => {
+                self.toast(format!("Private key no válida: {error}"));
+                self.focus = Focus::AuthKey;
+                return;
+            }
+        };
+        let public = key.public_id().to_string();
+        let duplicate = self.auth_profiles.list.iter().any(|profile| {
+            Some(profile.id.as_str()) != editor.id.as_deref() && profile.id == public
         });
+        if duplicate {
+            self.toast("Esa auth ya está en otro perfil.");
+            self.focus = Focus::AuthKey;
+            return;
+        }
+
+        self.save_settings();
+        match editor.id {
+            Some(id) => {
+                let active = self.auth_profiles.active == id;
+                if let Some(profile) = self
+                    .auth_profiles
+                    .list
+                    .iter_mut()
+                    .find(|profile| profile.id == id)
+                {
+                    profile.id = public.clone();
+                    profile.name = name.clone();
+                    profile.key = key.as_str().to_string();
+                }
+                if active {
+                    self.auth_profiles.active = public;
+                    let _ = crate::content::auth::save(key.as_str());
+                    self.auth_key = Some(key);
+                    self.auth_key_error = false;
+                    self.nickname = name;
+                    self.save_settings();
+                }
+                crate::content::auth::save_profiles(&self.auth_profiles);
+                self.toast("Perfil actualizado.");
+            }
+            None => {
+                if self.auth_profiles.list.len() >= crate::content::auth::MAX_PROFILES {
+                    self.toast("Máximo 4 perfiles de auth.");
+                    return;
+                }
+                self.auth_profiles.list.push(crate::content::auth::AuthProfile {
+                    id: public.clone(),
+                    name: name.clone(),
+                    key: key.as_str().to_string(),
+                    settings: String::new(),
+                });
+                self.auth_profiles.active = public;
+                let _ = crate::content::auth::save(key.as_str());
+                self.auth_key = Some(key);
+                self.auth_key_error = false;
+                self.nickname = name;
+                self.save_settings();
+                self.toast("Perfil creado.");
+            }
+        }
+        self.auth_editor = None;
+        self.auth_key_input.clear();
+        self.focus = Focus::None;
+        self.reset_settings_scroll();
+    }
+
+    fn activate_auth_profile(&mut self, id: &str) {
+        if self.auth_profiles.active == id {
+            self.toast("Ese perfil ya está activo.");
+            return;
+        }
+        let Some(target) = self
+            .auth_profiles
+            .list
+            .iter()
+            .find(|profile| profile.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        self.save_settings();
+        let tab = self.settings.tab;
+        let snapshot = serde_json::from_str::<settings_store::ProfileSnapshot>(&target.settings).ok();
+        if let Some(snapshot) = snapshot {
+            snapshot.apply();
+            let state = snapshot.state;
+            self.settings = state.settings;
+            self.settings.tab = tab;
+            self.favorite_rooms = state.favorite_rooms;
+            self.favorites_only = state.favorites_only;
+            self.country = state.country;
+            self.sound_on = state.sound_on;
+            self.show_fps = state.show_fps;
+            self.volume = state.volume;
+            self.header_hidden = state.header_hidden;
+        }
+        self.profile_color = settings_view::load_color(AccentTarget::Card);
+        self.name_tag = settings_view::load_color(AccentTarget::Name);
+        self.nickname = target.name.clone();
+        self.auth_profiles.active = id.to_string();
+        match crate::content::auth::validate(&target.key) {
+            Ok(key) => {
+                let _ = crate::content::auth::save(key.as_str());
+                self.auth_key = Some(key);
+                self.auth_key_error = false;
+            }
+            Err(_) => {
+                self.auth_key = None;
+                self.auth_key_error = true;
+            }
+        }
+        self.fake_ping = crate::content::local_storage::get("pandaFakePing")
+            .and_then(|value| parse_fake_ping(&value, 99_999_999));
+        self.fake_ping_input = self.fake_ping.map(|value| value.to_string()).unwrap_or_default();
+        self.live.extrapolation = crate::content::local_storage::get("extrapolation")
+            .and_then(|value| value.parse::<i32>().ok())
+            .unwrap_or(0)
+            .clamp(-200, 1000) as f64
+            * 0.06;
+        self.save_settings();
+        self.reset_settings_scroll();
+        self.rooms.projection.take();
+        self.toast(format!("Perfil '{}' activado.", target.name));
+    }
+
+    fn delete_auth_profile(&mut self, id: &str) {
+        if self.auth_profiles.list.len() <= 1 {
+            self.toast("Tiene que quedar al menos un perfil.");
+            return;
+        }
+        let Some(remove_index) = self
+            .auth_profiles
+            .list
+            .iter()
+            .position(|profile| profile.id == id)
+        else {
+            return;
+        };
+        if self.auth_profiles.active == id {
+            if let Some(replacement) = self
+                .auth_profiles
+                .list
+                .iter()
+                .enumerate()
+                .find(|(index, _)| *index != remove_index)
+                .map(|(_, profile)| profile.id.clone())
+            {
+                self.activate_auth_profile(&replacement);
+            }
+        }
+        if let Some(index) = self
+            .auth_profiles
+            .list
+            .iter()
+            .position(|profile| profile.id == id)
+        {
+            self.auth_profiles.list.remove(index);
+        }
+        if !self
+            .auth_profiles
+            .list
+            .iter()
+            .any(|profile| profile.id == self.auth_profiles.active)
+        {
+            if let Some(first) = self.auth_profiles.list.first() {
+                self.auth_profiles.active = first.id.clone();
+            }
+        }
+        crate::content::auth::save_profiles(&self.auth_profiles);
+        self.toast("Perfil borrado.");
+    }
+
+    pub fn auth_name_paste(&mut self, text: &str) {
+        if let Some(editor) = &mut self.auth_editor {
+            editor.name = layout::stored_nickname(
+                text.chars().filter(|ch| !ch.is_control()).collect(),
+            );
+        }
     }
 
     pub fn demo(screen: Screen) -> Self {

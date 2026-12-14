@@ -4,11 +4,37 @@ use p256::{
     ecdsa::SigningKey,
     elliptic_curve::Generate,
 };
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use super::local_storage;
 
 pub const STORAGE_KEY: &str = "player_auth_key";
+pub const PROFILES_KEY: &str = "pandaAuthProfiles";
+pub const MAX_PROFILES: usize = 4;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AuthProfile {
+    pub id: String,
+    pub name: String,
+    pub key: String,
+    #[serde(default)]
+    pub settings: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AuthProfiles {
+    #[serde(default)]
+    pub active: String,
+    #[serde(default)]
+    pub list: Vec<AuthProfile>,
+}
+
+impl AuthProfiles {
+    pub fn active_profile(&self) -> Option<&AuthProfile> {
+        self.list.iter().find(|profile| profile.id == self.active)
+    }
+}
 
 #[derive(Clone)]
 pub struct AuthKey {
@@ -34,6 +60,10 @@ impl AuthKey {
 
     pub fn as_str(&self) -> &str {
         &self.text
+    }
+
+    pub fn public_id(&self) -> &str {
+        self.text.split('.').nth(1).unwrap_or("")
     }
 
     pub(crate) fn signer(&self) -> PlayerAuthIdentity {
@@ -77,18 +107,43 @@ pub fn save(text: &str) -> Result<AuthKey, PlayerAuthError> {
     Ok(key)
 }
 
-pub fn regenerate() -> AuthKey {
-    let key = generate();
-    local_storage::set(STORAGE_KEY, key.as_str());
-    key
+pub fn fresh() -> AuthKey {
+    generate()
 }
 
-pub fn label(key: &AuthKey) -> String {
-    let x = key.as_str().split('.').nth(1).unwrap_or("");
-    if x.len() > 14 {
-        format!("idkey.{}…{}", &x[..10], &x[x.len() - 4..])
-    } else {
-        format!("idkey.{x}")
+pub fn validate(text: &str) -> Result<AuthKey, PlayerAuthError> {
+    AuthKey::parse(text)
+}
+
+pub fn load_profiles() -> AuthProfiles {
+    local_storage::get(PROFILES_KEY)
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_profiles(profiles: &AuthProfiles) {
+    if let Ok(raw) = serde_json::to_string(profiles) {
+        local_storage::set(PROFILES_KEY, raw);
     }
+}
+
+pub fn ensure_profiles(nickname: &str) -> AuthProfiles {
+    let mut profiles = load_profiles();
+    if profiles.list.is_empty() {
+        let key = ensure().ok().flatten().unwrap_or_else(generate);
+        let id = key.public_id().to_string();
+        profiles.list.push(AuthProfile {
+            id: id.clone(),
+            name: nickname.to_string(),
+            key: key.as_str().to_string(),
+            settings: String::new(),
+        });
+        profiles.active = id;
+    }
+    if !profiles.list.iter().any(|profile| profile.id == profiles.active) {
+        profiles.active = profiles.list.first().map_or_else(String::new, |p| p.id.clone());
+    }
+    save_profiles(&profiles);
+    profiles
 }
 

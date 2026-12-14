@@ -274,6 +274,15 @@ fn handle_input(shell: &mut Shell) {
             || (is_key_pressed(KeyCode::C) && shell.match_chat_shortcut("copy"))
             || (is_key_pressed(KeyCode::V) && shell.match_chat_shortcut("paste")));
     let plugin_modifier = ctrl && shell.plugins.visible;
+    if ctrl && is_key_pressed(KeyCode::V) {
+        if let Some(text) = crate::platform::clipboard_get() {
+            if shell.focus == Focus::AuthKey {
+                shell.auth_paste(&text);
+            } else if shell.focus == Focus::AuthName {
+                shell.auth_name_paste(&text);
+            }
+        }
+    }
     if plugin_modifier {
         for (key, action) in [
             (KeyCode::A, "all"),

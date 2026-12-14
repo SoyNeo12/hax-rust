@@ -2,18 +2,30 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+pub(crate) fn hide_window(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 pub fn clipboard_set(text: &str) {
     let script = concat!(
         "[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false); ",
         "$s=[Console]::In.ReadToEnd(); Set-Clipboard -Value $s"
     );
-    let Ok(mut child) = Command::new("powershell")
+    let mut command = Command::new("powershell");
+    command
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
+        .stderr(Stdio::null());
+    hide_window(&mut command);
+    let Ok(mut child) = command.spawn() else {
         return;
     };
     if let Some(mut stdin) = child.stdin.take() {
@@ -27,10 +39,10 @@ pub fn clipboard_get() -> Option<String> {
         "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new(); ",
         "$s=Get-Clipboard -Raw; if ($null -ne $s) { [Console]::Out.Write($s) }"
     );
-    let output = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output()
-        .ok()?;
+    let mut command = Command::new("powershell");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    hide_window(&mut command);
+    let output = command.output().ok()?;
     output
         .status
         .success()
@@ -38,9 +50,10 @@ pub fn clipboard_get() -> Option<String> {
 }
 
 pub fn open_url(url: &str) -> io::Result<()> {
-    Command::new("cmd")
-        .args(["/C", "start", "", url])
-        .spawn()?;
+    let mut command = Command::new("cmd");
+    command.args(["/C", "start", "", url]);
+    hide_window(&mut command);
+    command.spawn()?;
     Ok(())
 }
 
@@ -92,10 +105,10 @@ pub fn pick_color(seed: &str) -> Option<String> {
          $d.Color=[Drawing.ColorTranslator]::FromHtml('#{rgb:06x}'); \
          if($d.ShowDialog() -eq 'OK'){{ Write-Output ($d.Color.R.ToString() + ',' + $d.Color.G + ',' + $d.Color.B) }}"
     );
-    let output = Command::new("powershell")
-        .args(["-NoProfile", "-STA", "-Command", &script])
-        .output()
-        .ok()?;
+    let mut command = Command::new("powershell");
+    command.args(["-NoProfile", "-STA", "-Command", &script]);
+    hide_window(&mut command);
+    let output = command.output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -116,10 +129,10 @@ pub fn pick_color(seed: &str) -> Option<String> {
 }
 
 fn dialog(script: &str, _title: &str) -> Option<PathBuf> {
-    let output = Command::new("powershell")
-        .args(["-NoProfile", "-STA", "-Command", script])
-        .output()
-        .ok()?;
+    let mut command = Command::new("powershell");
+    command.args(["-NoProfile", "-STA", "-Command", script]);
+    hide_window(&mut command);
+    let output = command.output().ok()?;
     if !output.status.success() {
         return None;
     }
