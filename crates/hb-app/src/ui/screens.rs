@@ -2573,7 +2573,7 @@ fn room_link_dialog(shell: &Shell, c: &mut Canvas) {
         by,
         half,
         25.0,
-        "Close",
+        "Cerrar",
         ButtonStyle::Blue,
         Action::CloseDialog,
     );
@@ -2583,7 +2583,7 @@ fn room_link_dialog(shell: &Shell, c: &mut Canvas) {
         by,
         half,
         25.0,
-        "Copy to clipboard",
+        "Copiar al portapapeles",
         ButtonStyle::Blue,
         Action::CopyRoomLink,
     );
@@ -2647,7 +2647,7 @@ fn simple_dialog_button_action(
     label: &str,
 ) -> Action {
     if index == 0 {
-        Action::CloseDialog
+        simple.primary.clone().unwrap_or(Action::CloseDialog)
     } else {
         simple
             .affirmative

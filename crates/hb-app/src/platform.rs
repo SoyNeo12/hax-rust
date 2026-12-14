@@ -57,6 +57,17 @@ pub fn open_url(url: &str) -> io::Result<()> {
     Ok(())
 }
 
+pub fn restart_app() -> io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let mut command = Command::new(exe);
+    command.args(args);
+    command.current_dir(std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    hide_window(&mut command);
+    command.spawn()?;
+    Ok(())
+}
+
 pub fn pick_image() -> Option<PathBuf> {
     dialog(
         "Add-Type -AssemblyName System.Windows.Forms; \

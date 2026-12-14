@@ -413,6 +413,7 @@ pub struct SimpleDialogState {
     pub buttons: Vec<String>,
 
     pub affirmative: Option<Action>,
+    pub primary: Option<Action>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -645,6 +646,7 @@ pub enum Action {
     RoomPasswordConfirm,
     CloseNotice,
     ReadRoomNotice,
+    RestartApp,
 
     UpdaterApply,
 
@@ -1461,14 +1463,14 @@ impl Shell {
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                self.toast(format!("Could not read replay: {error}"));
+                self.toast(format!("No se pudo leer la repetición: {error}"));
                 return;
             }
         };
         let replay = match hb_proto::decode_replay(&bytes) {
             Ok(replay) => replay,
             Err(error) => {
-                self.toast(format!("Invalid replay: {error}"));
+                self.toast(format!("Repetición inválida: {error}"));
                 return;
             }
         };
@@ -1764,7 +1766,7 @@ impl Shell {
             "avatar" => {
                 if parts.len() == 2 {
                     self.set_local_avatar(Some(parts[1].to_string()));
-                    self.toast("Avatar set");
+                    self.toast("Avatar establecido");
                 }
             }
             "checksum" => {
@@ -1782,22 +1784,22 @@ impl Shell {
             }
             "clear_avatar" => {
                 self.set_local_avatar(None);
-                self.toast("Avatar cleared");
+                self.toast("Avatar borrado");
             }
             "clear_bans" => {
                 if let Some(host) = &mut self.host {
                     let _ = host.link.commands.send(HostCommand::ClearBans);
-                    self.toast("All bans have been cleared");
+                    self.toast("Se borraron todos los baneos");
                 } else {
-                    self.toast("Only the host can clear bans");
+                    self.toast("Solo el anfitrión puede borrar los baneos");
                 }
             }
             "clear_password" => {
                 if self.host.is_some() {
                     self.set_room_password(None);
-                    self.toast("Password cleared");
+                    self.toast("Contraseña borrada");
                 } else {
-                    self.toast("Only the host can change the password");
+                    self.toast("Solo el anfitrión puede cambiar la contraseña");
                 }
             }
             "colors" => {
@@ -1815,11 +1817,11 @@ impl Shell {
                             self.toast(format!("Extrapolation set to {value} msec"));
                         }
                         _ => self.toast(
-                            "Extrapolation must be a value between -200 and 1000 milliseconds",
+                            "La extrapolación debe ser un valor entre -200 y 1000 milisegundos",
                         ),
                     }
                 } else {
-                    self.toast("Extrapolation requires a value in milliseconds.");
+                    self.toast("La extrapolación requiere un valor en milisegundos.");
                 }
             }
             "handicap" => {
@@ -1827,27 +1829,27 @@ impl Shell {
                     match parts[1].parse::<i32>() {
                         Ok(value) if (0..=300).contains(&value) => {
                             self.live.handicap = (f64::from(value) * 0.06) as u32;
-                            self.toast(format!("Ping handicap set to {value} msec"));
+                            self.toast(format!("Desventaja de ping establecida en {value} ms"));
                         }
                         _ => self
-                            .toast("Ping handicap must be a value between 0 and 300 milliseconds"),
+                            .toast("La desventaja de ping debe ser un valor entre 0 y 300 milisegundos"),
                     }
                 } else {
-                    self.toast("Ping handicap requires a value in milliseconds.");
+                    self.toast("La desventaja de ping requiere un valor en milisegundos.");
                 }
             }
             "kick_ratelimit" => {
                 if parts.len() < 4 {
-                    self.toast("Usage: /kick_ratelimit <min> <rate> <burst>");
+                    self.toast("Uso: /kick_ratelimit <min> <rate> <burst>");
                 } else {
                     let values: Vec<Option<i32>> =
                         parts[1..4].iter().map(|value| value.parse().ok()).collect();
                     if values.iter().any(Option::is_none) {
-                        self.toast("Invalid arguments");
+                        self.toast("Argumentos inválidos");
                     } else {
                         let [Some(min), Some(rate), Some(max)] = [values[0], values[1], values[2]]
                         else {
-                            self.toast("Invalid arguments");
+                            self.toast("Argumentos inválidos");
                             return true;
                         };
                         self.room_event(LiveEvent::KickRate { min, rate, max }, 0, false);
@@ -1856,44 +1858,44 @@ impl Shell {
             }
             "recaptcha" => {
                 if self.host.is_none() {
-                    self.toast("Only the host can set recaptcha mode");
+                    self.toast("Solo el anfitrión puede cambiar el modo de recaptcha");
                 } else if parts.len() == 2 && matches!(parts[1], "on" | "off") {
                     let enabled = parts[1] == "on";
                     crate::content::local_storage::set("pandaRoomRecaptcha", enabled.to_string());
                     self.toast(format!(
-                        "Room join Recaptcha {}",
-                        if enabled { "enabled" } else { "disabled" }
+                        "Recaptcha de ingreso a la sala {}",
+                        if enabled { "activado" } else { "desactivado" }
                     ));
                 } else {
-                    self.toast("Usage: /recaptcha <on|off>");
+                    self.toast("Uso: /recaptcha <on|off>");
                 }
             }
             "set_password" => {
                 if self.host.is_none() {
-                    self.toast("Only the host can change the password");
+                    self.toast("Solo el anfitrión puede cambiar la contraseña");
                 } else if parts.len() == 2 {
                     self.set_room_password(Some(parts[1].to_string()));
-                    self.toast("Password set");
+                    self.toast("Contraseña establecida");
                 }
             }
             "store" => {
                 if let Some(stadium) = self.game.as_ref().map(|game| &game.stadium) {
                     if stadium.builtin_id.is_some() {
-                        self.toast("Can't store default stadium.");
+                        self.toast("No se puede guardar un estadio predeterminado.");
                     } else {
                         match crate::content::stadium_store::add(stadium) {
                             Ok(record) => {
                                 if !self.stadiums.iter().any(|s| matches!(s.source, StadiumSource::Stored(id) if id == record.id)) {
                                     self.stadiums.push(StadiumChoice::from_meta(record));
                                 }
-                                self.toast("Stadium stored");
+                                self.toast("Estadio guardado");
                             }
-                            Err(_) => self.toast("Couldn't store stadium"),
+                            Err(_) => self.toast("No se pudo guardar el estadio"),
                         }
                     }
                 }
             }
-            _ => self.toast(format!("Unrecognized command: \"{command}\"")),
+            _ => self.toast(format!("Comando no reconocido: \"{command}\"")),
         }
         true
     }
@@ -2448,7 +2450,7 @@ impl Shell {
                         Some(1) => hb_core::Team::Red,
                         Some(2) => hb_core::Team::Blue,
                         _ => {
-                            self.toast("Team must be 1 (red) or 2 (blue).");
+                            self.toast("El equipo debe ser 1 (rojo) o 2 (azul).");
                             continue;
                         }
                     };
@@ -2704,7 +2706,15 @@ impl Shell {
                 self.profile_snapshot
                     .ranking
                     .retain(|p| p.uid != result.uid);
-                self.toast("Tu perfil fue eliminado.");
+                self.profile_panel = ProfilePanel::Closed;
+                self.dialog = Dialog::Simple;
+                self.simple = SimpleDialogState {
+                    title: "Perfil borrado".into(),
+                    content: "Las stats fueron borradas.".into(),
+                    buttons: vec!["Ok".into()],
+                    affirmative: None,
+                    primary: Some(Action::RestartApp),
+                };
             } else {
                 self.toast(format!(
                     "No se pudo eliminar: {}",
@@ -4650,7 +4660,7 @@ impl Shell {
                         self.screen,
                         Screen::Connecting | Screen::Game | Screen::Room
                     ) {
-                        self.transport_ended("Connection to room host closed.".into());
+                        self.transport_ended("Se cerró la conexión con el anfitrión de la sala.".into());
                     }
                     self.live.receiver = None;
                     self.live.commands = None;
@@ -4671,7 +4681,7 @@ impl Shell {
 
         if let Some((token, at)) = self.captcha_token_cache.take() {
             if at.elapsed() < Duration::from_secs(90) {
-                self.toast("Reusing previous verification");
+                self.toast("Reutilizando la verificación anterior");
                 self.retry_after_captcha(&token);
                 return;
             }
@@ -4757,7 +4767,7 @@ impl Shell {
         self.dialog = Dialog::None;
         self.focus = Focus::None;
         self.connecting_log.clear();
-        self.connecting_log.push("Connecting...".into());
+        self.connecting_log.push("Conectando...".into());
     }
 
     fn cancel_captcha(&mut self) {
@@ -5992,13 +6002,13 @@ impl Shell {
 
     fn save_disconnected_replay(&mut self) {
         let Some(replay) = self.finished_replay.as_mut() else {
-            self.toast("No replay available");
+            self.toast("No hay repetición disponible");
             return;
         };
         match save_replay(replay) {
             Ok(path) => {
                 self.finished_replay = None;
-                self.toast(format!("Replay saved to {}", path.display()));
+                self.toast(format!("Repetición guardada en {}", path.display()));
             }
             Err(error) => self.toast(format!("Could not save replay: {error}")),
         }
@@ -6134,7 +6144,7 @@ impl Shell {
                         self.start_join_id(code, "");
                         self.screen = Screen::Connecting;
                         self.connecting_log.clear();
-                        self.connecting_log.push("Connecting...".into());
+                        self.connecting_log.push("Conectando...".into());
                     }
                     None => {
                         self.header_link_error = Some(self.clock + 1.3);
@@ -6165,7 +6175,7 @@ impl Shell {
                     self.start_join(index);
                     self.screen = Screen::Connecting;
                     self.connecting_log.clear();
-                    self.connecting_log.push("Connecting...".into());
+                    self.connecting_log.push("Conectando...".into());
                 }
             }
             Action::ConfirmJoin => {
@@ -6180,13 +6190,13 @@ impl Shell {
                     self.start_join_id(code, &token);
                     self.screen = Screen::Connecting;
                     self.connecting_log.clear();
-                    self.connecting_log.push("Connecting...".into());
+                    self.connecting_log.push("Conectando...".into());
                 } else if let Some(index) = self.rooms.selected {
                     self.dialog = Dialog::None;
                     self.start_join(index);
                     self.screen = Screen::Connecting;
                     self.connecting_log.clear();
-                    self.connecting_log.push("Connecting...".into());
+                    self.connecting_log.push("Conectando...".into());
                 }
             }
             Action::OpenDialog(dialog) => {
@@ -6249,9 +6259,9 @@ impl Shell {
             Action::ToggleSound => {
                 self.sound_on = !self.sound_on;
                 self.toast(if self.sound_on {
-                    "Sound enabled"
+                    "Sonido activado"
                 } else {
-                    "Sound disabled"
+                    "Sonido desactivado"
                 });
             }
             Action::SetVolume(volume) => {
@@ -6270,8 +6280,9 @@ impl Shell {
                     self.simple = SimpleDialogState {
                         title: "Aviso de salas".into(),
                         content: screens::strip_html(notice),
-                        buttons: vec!["Close".into()],
+                        buttons: vec!["Cerrar".into()],
                         affirmative: None,
+                        primary: None,
                     };
                     self.dialog = Dialog::Simple;
                 }
@@ -6490,6 +6501,7 @@ impl Shell {
                             .into(),
                         buttons: vec!["Cancelar".into(), "Borrar".into()],
                         affirmative: Some(Action::ConfirmDeleteAuthProfile(id)),
+                        primary: None,
                     };
                     self.dialog = Dialog::Simple;
                 }
@@ -6584,7 +6596,7 @@ impl Shell {
                                 format!("Auth importada desde {}.", found.source)
                             });
                         }
-                        Err(error) => self.toast(format!("Private key no válida: {error}")),
+                        Err(error) => self.toast(format!("Clave privada no válida: {error}")),
                     },
                     None => self.toast(
                         "No se encontró HaxBall en los navegadores. Si están abiertos, cerralos y reintentá.",
@@ -6599,6 +6611,7 @@ impl Shell {
                             .into(),
                     buttons: vec!["Cancelar".into(), "Generar nueva".into()],
                     affirmative: Some(Action::ConfirmGenerateAuthProfile(id)),
+                    primary: None,
                 };
                 self.dialog = Dialog::Simple;
             }
@@ -6706,7 +6719,7 @@ impl Shell {
                 }
             }
             Action::OpenReplayFile => {
-                if let Some(path) = crate::platform::pick_file("Open replay") {
+                if let Some(path) = crate::platform::pick_file("Abrir repetición") {
                     self.open_replay_file(&path);
                 }
             }
@@ -6731,7 +6744,7 @@ impl Shell {
             Action::ConfirmCreateRoom => {
                 let name = self.create.name.trim().to_string();
                 if name.is_empty() {
-                    self.toast("Room name is required");
+                    self.toast("El nombre de la sala es obligatorio");
                     return;
                 }
                 self.cancel_captcha();
@@ -6784,7 +6797,7 @@ impl Shell {
                     if self.stadiums.get(index).is_some_and(|s| !s.bundled()) {
                         if let StadiumSource::Stored(id) = self.stadiums[index].source {
                             if let Err(error) = crate::content::stadium_store::delete(id) {
-                                self.toast(format!("Could not delete stadium: {error}"));
+                                self.toast(format!("No se pudo borrar el estadio: {error}"));
                                 return;
                             }
                         }
@@ -6952,12 +6965,12 @@ impl Shell {
                             Ok(recorder) => {
                                 self.recorder = Some(recorder);
                                 self.room.recording = true;
-                                self.toast("Recording started");
+                                self.toast("Grabación iniciada");
                             }
-                            Err(e) => self.toast(format!("Could not start recording: {e}")),
+                            Err(e) => self.toast(format!("No se pudo iniciar la grabación: {e}")),
                         }
                     } else {
-                        self.toast("Recording is only available inside a room");
+                        self.toast("La grabación solo está disponible dentro de una sala");
                     }
                 } else {
                     self.room.recording = false;
@@ -7187,7 +7200,7 @@ impl Shell {
                         self.start_join_id(id, "");
                         self.screen = Screen::Connecting;
                         self.connecting_log.clear();
-                        self.connecting_log.push("Connecting...".into());
+                        self.connecting_log.push("Conectando...".into());
                     }
                 }
             }
@@ -7200,7 +7213,7 @@ impl Shell {
             }
             Action::SaveDisconnectedReplay => self.save_disconnected_replay(),
             Action::CopyRoomLink => {
-                self.toast("Room link copied");
+                self.toast("Enlace de la sala copiado");
             }
             Action::RoomPasswordConfirm => {
                 if let Some(id) = self.pending_join_code.clone() {
@@ -7210,13 +7223,19 @@ impl Shell {
                     self.focus = Focus::None;
                     self.screen = Screen::Connecting;
                     self.connecting_log.clear();
-                    self.connecting_log.push("Connecting...".into());
+                    self.connecting_log.push("Conectando...".into());
                 }
             }
             Action::UpdaterApply => self.updater.apply(),
             Action::OpenUrl(url) => {
                 if let Err(error) = crate::platform::open_url(&url) {
-                    self.toast(format!("Could not open link: {error}"));
+                    self.toast(format!("No se pudo abrir el enlace: {error}"));
+                }
+            }
+            Action::RestartApp => {
+                match crate::platform::restart_app() {
+                    Ok(()) => self.quit_requested = true,
+                    Err(error) => self.toast(format!("No se pudo reiniciar la app: {error}")),
                 }
             }
             Action::Toast(message) => self.toast(message),
@@ -7488,11 +7507,11 @@ impl Shell {
         shell.room.recording = false;
         shell.create = CreateRoomState::new(&shell.nickname);
         shell.connecting_log = vec![
-            "Connecting to server...".into(),
-            "Getting room info...".into(),
-            "Connecting to room host...".into(),
+            "Conectando al servidor...".into(),
+            "Obteniendo información de la sala...".into(),
+            "Conectando al anfitrión de la sala...".into(),
         ];
-        shell.disconnected_reason = "The room host closed the connection.".into();
+        shell.disconnected_reason = "El anfitrión de la sala cerró la conexión.".into();
         shell.stadium_selected = Some(0);
         shell.location_selected = Some(countries::index_of("es").unwrap_or(0));
         shell.simple = SimpleDialogState {
@@ -7500,6 +7519,7 @@ impl Shell {
             content: "Este es un diálogo de ejemplo.".into(),
             buttons: vec!["Ok".into()],
             affirmative: None,
+            primary: None,
         };
         shell.room_player = Some(1);
         shell.room_password = "hunter2".into();

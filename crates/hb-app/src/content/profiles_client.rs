@@ -416,35 +416,36 @@ pub(super) fn is_ok(value: Option<&serde_json::Value>) -> bool {
 
 fn fetch_snapshot(agent: &ureq::Agent, server: &str, uid: &str) -> ProfileSnapshot {
     let mut snapshot = ProfileSnapshot::default();
-    let profile_path = format!("/profile?uid={}", encode_component(uid));
-    match get_json(agent, server, &profile_path)
-        .and_then(|value| serde_json::from_value::<ProfileResponse>(value).ok())
-    {
-        Some(response) if is_ok(response.ok.as_ref()) => {
-            snapshot.own = response.p.filter(|p| p.uid == uid)
-        }
-        Some(response) if response.e.as_deref() == Some("nf") => {}
-        Some(response) => {
-            snapshot.error = Some(response.e.unwrap_or_else(|| "nf".to_string()));
-        }
-        None => snapshot.error = Some("network".to_string()),
-    }
 
-    match get_json(agent, server, "/profiles?light=1")
+    match get_json(agent, server, "/profiles")
         .and_then(|value| serde_json::from_value::<ListResponse>(value).ok())
     {
         Some(response) if is_ok(response.ok.as_ref()) => {
             let mut list = response.list.unwrap_or_default();
             list.retain(|profile| !profile.name.is_empty());
+            if !uid.is_empty() {
+                snapshot.own = list.iter().find(|p| p.uid == uid).cloned();
+            }
             list.sort_by_key(|p| std::cmp::Reverse(rank_key(p.stats.as_ref())));
             snapshot.ranking = list;
         }
-        Some(response) if snapshot.error.is_none() => {
+        Some(response) => {
             snapshot.error = Some(response.e.unwrap_or_else(|| "list".to_string()));
         }
-        None if snapshot.error.is_none() => snapshot.error = Some("network".to_string()),
-        _ => {}
+        None => snapshot.error = Some("network".to_string()),
     }
+
+    if snapshot.own.is_none() && !uid.is_empty() && snapshot.error.is_some() {
+        let profile_path = format!("/profile?uid={}", encode_component(uid));
+        if let Some(response) = get_json(agent, server, &profile_path)
+            .and_then(|value| serde_json::from_value::<ProfileResponse>(value).ok())
+        {
+            if is_ok(response.ok.as_ref()) {
+                snapshot.own = response.p.filter(|p| p.uid == uid);
+            }
+        }
+    }
+
     snapshot
 }
 

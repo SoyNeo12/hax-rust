@@ -8,8 +8,8 @@ pub const PROFILES_KEY: &str = "panda:profiles:v1";
 
 pub const CORS: [(&str, &str); 5] = [
     ("Access-Control-Allow-Origin", "*"),
-    ("Access-Control-Allow-Methods", "GET,POST,OPTIONS"),
-    ("Access-Control-Allow-Headers", "Content-Type,Upgrade"),
+    ("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS"),
+    ("Access-Control-Allow-Headers", "Content-Type,Upgrade,Authorization"),
     ("Access-Control-Allow-Credentials", "true"),
     ("Access-Control-Max-Age", "86400"),
 ];
@@ -264,6 +264,8 @@ pub enum Route {
 
     DeleteProfile { uid: Option<String> },
 
+    ClearProfiles,
+
     WebSocket,
 
     NotFound,
@@ -314,8 +316,7 @@ pub fn handle_with_events_at<S: ProfileStore + ?Sized>(
             let mut list = profiles.into_list();
             if light {
                 for profile in &mut list {
-                    profile.img = None;
-                    profile.banner = None;
+                    profile.card = None;
                 }
             }
             json_plain(200, serde_json::json!({ "ok": 1, "list": list }))
@@ -390,6 +391,19 @@ pub fn handle_with_events_at<S: ProfileStore + ?Sized>(
             if removed > 0 {
                 save_profiles(store, &profiles);
                 events.push(ServerEvent::Remove { uid, names });
+            }
+            json_plain(200, serde_json::json!({ "ok": 1, "removed": removed }))
+        }
+        Route::ClearProfiles => {
+            let mut profiles = load_profiles(store);
+            let removed = profiles.len();
+            if removed > 0 {
+                let keys: Vec<String> = profiles.keys().cloned().collect();
+                for key in keys {
+                    profiles.remove(&key);
+                }
+                save_profiles(store, &profiles);
+                events.push(ServerEvent::List(Vec::new()));
             }
             json_plain(200, serde_json::json!({ "ok": 1, "removed": removed }))
         }

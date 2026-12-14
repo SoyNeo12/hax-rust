@@ -157,15 +157,17 @@ fn handle_websocket<S: ProfileStore>(hub: &Hub<S>, mut stream: TcpStream, key: S
 }
 
 #[derive(Default)]
-struct LocalStore;
+struct LocalStore {
+    entries: std::collections::BTreeMap<String, String>,
+}
 
 impl ProfileStore for LocalStore {
     fn get(&self, key: &str) -> Option<String> {
-        storage::get(key)
+        self.entries.get(key).cloned()
     }
 
     fn put(&mut self, key: &str, value: String) {
-        storage::set(key, value);
+        self.entries.insert(key.to_string(), value);
     }
 }
 
@@ -177,9 +179,20 @@ pub fn start() -> String {
     let url = TcpListener::bind(("127.0.0.1", port))
         .map(spawn_listener)
         .unwrap_or_else(|_| format!("http://127.0.0.1:{port}"));
-    if storage::get("pandaServer").is_none() {
-        storage::set("pandaServer", &url);
+
+    let should_reset = storage::with_value("pandaServer", |s| {
+        s.is_none_or(|s| {
+            let s = s.trim();
+            s.is_empty()
+                || s.starts_with("http://127.0.0.1:")
+                || s.starts_with("http://localhost:")
+                || s == url
+        })
+    });
+    if should_reset {
+        storage::set("pandaServer", super::profiles_client::DEFAULT_SERVER);
     }
+
     url
 }
 
@@ -369,7 +382,10 @@ fn route_for(
         ("POST", "/profile") => profiles::Route::PostProfile {
             body: serde_json::from_slice::<Value>(body).ok(),
         },
-
+        ("DELETE", "/profile" | "/profile/me") => profiles::Route::DeleteProfile {
+            uid: query_value(query, "uid"),
+        },
+        ("DELETE", "/profiles" | "/") => profiles::Route::ClearProfiles,
         _ => profiles::Route::NotFound,
     }
 }
