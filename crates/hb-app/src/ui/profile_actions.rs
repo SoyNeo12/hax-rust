@@ -2,7 +2,7 @@ use super::{profile_uid, AccentTarget, Shell};
 use crate::content::{image_data, local_storage as storage};
 use serde_json::{json, Value};
 impl Shell {
-    pub(super) fn publish_profile_field(&mut self, field: Option<(&str, Value)>) {
+    pub(crate) fn publish_profile_field(&mut self, field: Option<(&str, Value)>) {
         let uid = profile_uid();
         if uid.is_empty()
             || self.nickname.trim().is_empty()

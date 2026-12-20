@@ -4,7 +4,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[cfg(windows)]
 fn system_downloads() -> Option<PathBuf> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows::Win32::{
@@ -18,13 +17,6 @@ fn system_downloads() -> Option<PathBuf> {
         CoTaskMemFree(Some(path.0.cast()));
         Some(owned.into())
     }
-}
-
-#[cfg(not(windows))]
-fn system_downloads() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let xdg = std::env::var_os("XDG_DOWNLOAD_DIR").map(PathBuf::from);
-    Some(xdg.unwrap_or_else(|| home.join("Descargas")))
 }
 
 fn downloads(known: Option<PathBuf>, home: Option<PathBuf>) -> io::Result<PathBuf> {
@@ -52,7 +44,6 @@ pub(crate) fn event_spool() -> io::Result<File> {
         std::env::temp_dir().join(format!("panda-{:032x}.events", u128::from_be_bytes(random)));
     let mut opts = File::options();
     opts.read(true).write(true).create_new(true);
-    #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
         opts.share_mode(0).custom_flags(0x04000000);
@@ -61,9 +52,7 @@ pub(crate) fn event_spool() -> io::Result<File> {
 }
 
 pub(crate) fn reserve(stem: &str, extension: &str) -> Result<(PathBuf, File), String> {
-    let home = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from);
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
     let base = downloads(system_downloads(), home).map_err(|e| e.to_string())?;
     reserve_in(&base, stem, extension)
         .map_err(|e| format!("{}: {e}", base.join("panda-replays").display()))

@@ -8,8 +8,6 @@ const CLIENT: &str = "1534602070668218498";
 const TIMEOUT: Duration = Duration::from_millis(1200);
 const MAX: usize = 64 * 1024;
 struct Pipe(std::fs::File);
-
-#[cfg(windows)]
 impl Read for Pipe {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
         use std::os::windows::io::AsRawHandle;
@@ -52,14 +50,7 @@ impl Read for Pipe {
         }
     }
 }
-
-#[cfg(not(windows))]
-impl Read for Pipe {
-    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-        self.0.read(b)
-    }
-}
-
+#[cfg(windows)]
 impl Write for Pipe {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
         self.0.write(b)
@@ -68,8 +59,6 @@ impl Write for Pipe {
         Ok(())
     }
 }
-
-#[cfg(windows)]
 fn connect() -> io::Result<Pipe> {
     use std::os::windows::fs::OpenOptionsExt;
     for i in 0..10 {
@@ -79,21 +68,6 @@ fn connect() -> io::Result<Pipe> {
             .security_qos_flags(0x0010_0000 | 0x0001_0000)
             .open(format!(r"\\.\pipe\discord-ipc-{i}"))
         {
-            return Ok(Pipe(file));
-        }
-    }
-    Err(io::ErrorKind::NotConnected.into())
-}
-
-#[cfg(not(windows))]
-fn connect() -> io::Result<Pipe> {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .or_else(|| std::env::var_os("TMPDIR"))
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    for i in 0..10 {
-        let path = base.join(format!("discord-ipc-{i}"));
-        if let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(path) {
             return Ok(Pipe(file));
         }
     }

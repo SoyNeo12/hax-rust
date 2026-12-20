@@ -279,25 +279,15 @@ pub fn repeat_title(mode: RepeatMode) -> &'static str {
 }
 
 pub fn local_greeting() -> &'static str {
-    #[cfg(windows)]
-    {
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn GetLocalTime(system_time: *mut [u16; 8]);
-        }
-        let mut t = [0; 8];
-        unsafe {
-            GetLocalTime(&mut t);
-        }
-        return greeting(t[4] as u32);
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLocalTime(system_time: *mut [u16; 8]);
     }
-    #[cfg(not(windows))]
-    {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
-        let hour = ((secs.rem_euclid(86_400)) / 3600) as u32;
-        greeting(hour)
+    let mut t = [0; 8];
+    unsafe {
+        GetLocalTime(&mut t);
     }
+    greeting(t[4] as u32)
 }
 pub fn greeting(hour: u32) -> &'static str {
     if (5..12).contains(&hour) {

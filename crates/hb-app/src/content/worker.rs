@@ -182,18 +182,6 @@ pub fn start() -> String {
 
     storage::set("pandaWorker", &url);
 
-    if let Ok(forced) = std::env::var("PANDA_SERVER") {
-        let forced = forced.trim().to_string();
-        if forced == "local" {
-            storage::set("pandaServer", &url);
-            return url;
-        }
-        if !forced.is_empty() {
-            storage::set("pandaServer", &forced);
-            return url;
-        }
-    }
-
     let should_reset = storage::with_value("pandaServer", |s| {
         s.is_none_or(|s| {
             let s = s.trim();

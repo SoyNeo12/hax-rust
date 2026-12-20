@@ -1097,6 +1097,9 @@ pub struct Shell {
     location_target: f32,
     pub token: String,
 
+    headless_token: Option<String>,
+    captcha_headless: bool,
+
     pub captcha_sitekey: String,
     pub captcha_cf_sitekey: Option<String>,
 
@@ -1310,6 +1313,9 @@ impl Shell {
             location_scroll: 0.0,
             location_target: 0.,
             token: String::new(),
+            headless_token: crate::content::local_storage::get("pandaHeadlessToken")
+                .filter(|token| !token.is_empty()),
+            captcha_headless: false,
             captcha_sitekey: String::new(),
             captcha_cf_sitekey: None,
             captcha_receiver: None,
@@ -4624,6 +4630,8 @@ impl Shell {
     }
 
     fn open_captcha(&mut self, challenge: hb_net::CaptchaChallenge) {
+        let headless = self.pending_host.is_some();
+        self.captcha_headless = headless;
         self.captcha_sitekey = challenge.sitekey.clone();
         self.captcha_cf_sitekey = challenge.cf_sitekey.clone();
         self.captcha_error = None;
@@ -4633,14 +4641,20 @@ impl Shell {
         self.screen = Screen::Rooms;
 
         self.captcha_token_cache = None;
+        if headless {
+            self.headless_token = None;
+            crate::content::local_storage::remove("pandaHeadlessToken");
+        }
 
-        let kind = if !challenge.sitekey.is_empty() {
+        let kind = if headless {
+            CaptchaKind::HeadlessToken
+        } else if !challenge.sitekey.is_empty() {
             CaptchaKind::Recaptcha(challenge.sitekey)
         } else if let Some(sitekey) = challenge.cf_sitekey {
             CaptchaKind::Turnstile(sitekey)
         } else {
             self.captcha_active = false;
-            self.captcha_error = Some("the server did not send a site key".into());
+            self.captcha_error = Some("el servidor no envió una clave de verificación".into());
             self.focus = Focus::Token;
             return;
         };
@@ -4672,6 +4686,14 @@ impl Shell {
                 self.captcha_cancel = None;
                 self.captcha_active = false;
                 self.captcha_error = None;
+                let headless = self.captcha_headless;
+                self.captcha_headless = false;
+                if headless {
+                    crate::content::local_storage::set("pandaHeadlessToken", &token);
+                    self.headless_token = Some(token.clone());
+                    self.start_host_with_headless(&token);
+                    return;
+                }
                 self.captcha_token_cache = Some((token.clone(), Instant::now()));
                 self.token.clear();
                 self.retry_after_captcha(&token);
@@ -4679,6 +4701,7 @@ impl Shell {
             Ok(Err(error)) => {
                 self.captcha_cancel = None;
                 self.captcha_active = false;
+                self.captcha_headless = false;
                 self.captcha_error = Some(error.clone());
                 self.toast(error);
             }
@@ -4686,7 +4709,8 @@ impl Shell {
             Err(TryRecvError::Disconnected) => {
                 self.captcha_cancel = None;
                 self.captcha_active = false;
-                let error = "the captcha window closed".to_string();
+                self.captcha_headless = false;
+                let error = "se cerró la ventana de verificación".to_string();
                 self.captcha_error = Some(error.clone());
                 self.toast(error);
             }
@@ -4695,7 +4719,12 @@ impl Shell {
 
     fn retry_after_captcha(&mut self, token: &str) {
         if self.pending_host.is_some() {
-            self.start_host(token);
+            if self.captcha_headless {
+                self.captcha_headless = false;
+                self.start_host_with_headless(token);
+            } else {
+                self.start_host(token);
+            }
             return;
         }
         if let Some(code) = self.pending_join_code.clone() {
@@ -4723,6 +4752,7 @@ impl Shell {
         }
         self.captcha_receiver = None;
         self.captcha_active = false;
+        self.captcha_headless = false;
         self.captcha_error = None;
         self.pending_host = None;
         self.pending_join_code = None;
@@ -4731,9 +4761,20 @@ impl Shell {
     }
 
     fn start_host(&mut self, recaptcha: &str) {
-        self.start_host_with(recaptcha, HostLink::start);
+        let headless = self.headless_token.clone().unwrap_or_default();
+        self.start_host_with(recaptcha, headless, HostLink::start);
     }
-    fn start_host_with(&mut self, recaptcha: &str, connect: impl FnOnce(HostOptions) -> HostLink) {
+
+    fn start_host_with_headless(&mut self, headless: &str) {
+        self.start_host_with("", headless.to_string(), HostLink::start);
+    }
+
+    fn start_host_with(
+        &mut self,
+        recaptcha: &str,
+        headless_token: String,
+        connect: impl FnOnce(HostOptions) -> HostLink,
+    ) {
         let Some(launch) = self.pending_host.clone() else {
             return;
         };
@@ -4758,6 +4799,7 @@ impl Shell {
         session.coordinates = (coords.0 as f32, coords.1 as f32);
         let options = HostOptions {
             recaptcha: recaptcha.to_string(),
+            headless_token,
             version: 9,
             max_players: launch.max_players.saturating_sub(1).max(1),
             password: launch.password.clone(),
@@ -4792,7 +4834,7 @@ impl Shell {
         self.dialog = Dialog::None;
         self.focus = Focus::None;
         self.connecting_log.clear();
-        self.connecting_log.push("Creating room...".into());
+        self.connecting_log.push("Creando sala...".into());
         self.last_frame = Instant::now();
         self.accumulator = 0.0;
     }
@@ -6128,7 +6170,13 @@ impl Shell {
                 let token = self.token.trim().to_string();
                 if self.pending_host.is_some() {
                     self.dialog = Dialog::None;
-                    self.start_host(&token);
+                    if token.starts_with("thr") {
+                        crate::content::local_storage::set("pandaHeadlessToken", &token);
+                        self.headless_token = Some(token.clone());
+                        self.start_host_with_headless(&token);
+                    } else {
+                        self.start_host(&token);
+                    }
                     return;
                 }
                 if let Some(code) = self.pending_join_code.take() {

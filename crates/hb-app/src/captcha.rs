@@ -4,12 +4,14 @@ use std::sync::mpsc::Sender;
 pub enum Challenge {
     Recaptcha(String),
     Turnstile(String),
+    HeadlessToken,
 }
 
 impl Challenge {
     fn sitekey(&self) -> &str {
         match self {
             Self::Recaptcha(key) | Self::Turnstile(key) => key,
+            Self::HeadlessToken => "",
         }
     }
 }
@@ -135,9 +137,12 @@ mod windows_impl {
         webview
             .init(&captcha_script(&challenge))
             .map_err(|e| e.to_string())?;
-        webview
-            .navigate("https://www.haxball.com/")
-            .map_err(|e| e.to_string())?;
+        let url = if matches!(&challenge, Challenge::HeadlessToken) {
+            "https://www.haxball.com/headlesstoken"
+        } else {
+            "https://www.haxball.com/"
+        };
+        webview.navigate(url).map_err(|e| e.to_string())?;
         let webview_for_run = webview.clone();
         webview_for_run.run(cancel).map_err(|e| e.to_string())?;
         drop(webview);
@@ -152,6 +157,10 @@ mod windows_impl {
     }
 
     fn captcha_script(challenge: &Challenge) -> String {
+        if matches!(challenge, Challenge::HeadlessToken) {
+            return headless_token_script();
+        }
+
         let sitekey = serde_json::to_string(challenge.sitekey()).unwrap_or_else(|_| "\"\"".into());
 
         let (loader, render, render_call) = match challenge {
@@ -169,6 +178,7 @@ mod windows_impl {
                  };",
                 "",
             ),
+            Challenge::HeadlessToken => unreachable!("ya se maneja antes"),
         };
         format!(
             r#"(function() {{
@@ -224,6 +234,63 @@ mod windows_impl {
   show();
 }})();"#,
         )
+    }
+
+    fn headless_token_script() -> String {
+        r#"(function() {
+  if (window !== window.top) return;
+  function post(token) {
+    try { window.pandaCaptcha(token); } catch (e) {}
+  }
+  function extract(text) {
+    var value = (text || '').trim();
+    var direct = value.match(/thr1\.[A-Za-z0-9._-]{10,}/);
+    if (direct) return direct[0];
+    var quoted = value.match(/["']([^"'\r\n]{20,})["']/);
+    if (quoted) return quoted[1];
+    try {
+      var data = JSON.parse(value);
+      return data.token || (data.data && data.data.token) || '';
+    } catch (e) { return ''; }
+  }
+  function show() {
+    if (!document.body) { setTimeout(show, 20); return; }
+    var status = document.createElement('div');
+    status.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:2147483000;padding:8px;text-align:center;font:13px Arial;background:#222;color:#fff';
+    status.textContent = 'Resolvé el captcha y tocá Submit.';
+    document.body.appendChild(status);
+    setInterval(function() {
+      var form = document.querySelector('form[action*="getheadlesstoken"]');
+      if (!form || form.dataset.pandaBound) return;
+      form.dataset.pandaBound = '1';
+      form.addEventListener('submit', function(event) {
+        event.preventDefault();
+        var button = form.querySelector('input[type="submit"]');
+        if (button) button.disabled = true;
+        status.textContent = 'Obteniendo token...';
+        fetch(form.action, {
+          method: 'POST',
+          body: new FormData(form),
+          credentials: 'same-origin',
+          headers: { 'Accept': 'text/plain' }
+        }).then(function(response) {
+          if (!response.ok) throw new Error('Error HTTP ' + response.status);
+          return response.text();
+        }).then(function(text) {
+          var token = extract(text);
+          if (!token) throw new Error('sin token en la respuesta');
+          status.textContent = 'Listo.';
+          post(token);
+        }).catch(function(error) {
+          if (button) button.disabled = false;
+          status.textContent = 'No se pudo obtener el token (' + error.message +
+            '). Tocá Submit para reintentar.';
+        });
+      });
+    }, 50);
+  }
+  show();
+})();"#.to_string()
     }
 
     struct FrameWindow {

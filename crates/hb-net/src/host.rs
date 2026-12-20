@@ -21,6 +21,8 @@ pub struct HostOptions {
 
     pub recaptcha: String,
 
+    pub headless_token: String,
+
     pub version: u16,
 
     pub max_players: usize,
@@ -32,6 +34,7 @@ impl Default for HostOptions {
     fn default() -> Self {
         Self {
             recaptcha: String::new(),
+            headless_token: String::new(),
             version: 9,
             max_players: 32,
             password: None,
@@ -95,7 +98,7 @@ impl NetHost {
 
     pub fn host(options: &HostOptions) -> Result<Self, NetError> {
         let api = HaxballApi::new();
-        let token = api.host_token("", &options.recaptcha)?;
+        let token = api.host_token(&options.headless_token, &options.recaptcha)?;
         if token.captcha_required() {
             return Err(NetError::CaptchaRequired(CaptchaChallenge {
                 sitekey: token.sitekey.unwrap_or_default(),
