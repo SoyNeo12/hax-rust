@@ -243,53 +243,67 @@ mod windows_impl {
     try { window.pandaCaptcha(token); } catch (e) {}
   }
   function extract(text) {
-    var value = (text || '').trim();
-    var direct = value.match(/thr1\.[A-Za-z0-9._-]{10,}/);
+    const value = (text || '').trim();
+    const direct = value.match(/thr1\.[A-Za-z0-9._-]{10,}/);
     if (direct) return direct[0];
-    var quoted = value.match(/["']([^"'\r\n]{20,})["']/);
-    if (quoted) return quoted[1];
     try {
-      var data = JSON.parse(value);
-      return data.token || (data.data && data.data.token) || '';
-    } catch (e) { return ''; }
+      const data = JSON.parse(value);
+      const token = data.token || (data.data && data.data.token) || '';
+      if (token) return token;
+    } catch (e) {}
+    const quoted = value.match(/"(thr1\.[^"]+)"/);
+    if (quoted) return quoted[1];
+    return '';
+  }
+  function maybeSend() {
+    const path = location.pathname || '';
+    const text = (document.body && (document.body.innerText || document.body.textContent) || '').trim();
+    const token = extract(text);
+    if (token) {
+      post(token);
+      return true;
+    }
+    if (path.indexOf('getheadlesstoken') !== -1 && text) {
+      let bar = document.getElementById('panda-token-status');
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'panda-token-status';
+        bar.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:2147483000;padding:8px;text-align:center;font:13px Arial;background:#a33;color:#fff';
+        document.body.appendChild(bar);
+      }
+      bar.textContent = 'No se pudo obtener el token (' + text.slice(0, 160) + '). Volvé e intentá de nuevo.';
+      return true;
+    }
+    return false;
   }
   function show() {
     if (!document.body) { setTimeout(show, 20); return; }
-    var status = document.createElement('div');
+    const path = location.pathname || '';
+    if (path.indexOf('getheadlesstoken') !== -1) {
+      if (maybeSend()) return;
+      setTimeout(show, 100);
+      return;
+    }
+    if (path.indexOf('headlesstoken') === -1) return;
+    const status = document.createElement('div');
     status.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:2147483000;padding:8px;text-align:center;font:13px Arial;background:#222;color:#fff';
     status.textContent = 'Resolvé el captcha y tocá Submit.';
     document.body.appendChild(status);
-    setInterval(function() {
-      var form = document.querySelector('form[action*="getheadlesstoken"]');
-      if (!form || form.dataset.pandaBound) return;
+    const form = document.querySelector('form[action*="getheadlesstoken"]');
+    if (form && !form.dataset.pandaBound) {
       form.dataset.pandaBound = '1';
-      form.addEventListener('submit', function(event) {
-        event.preventDefault();
-        var button = form.querySelector('input[type="submit"]');
+      form.addEventListener('submit', function() {
+        const button = form.querySelector('input[type="submit"]');
         if (button) button.disabled = true;
         status.textContent = 'Obteniendo token...';
-        fetch(form.action, {
-          method: 'POST',
-          body: new FormData(form),
-          credentials: 'same-origin',
-          headers: { 'Accept': 'text/plain' }
-        }).then(function(response) {
-          if (!response.ok) throw new Error('Error HTTP ' + response.status);
-          return response.text();
-        }).then(function(text) {
-          var token = extract(text);
-          if (!token) throw new Error('sin token en la respuesta');
-          status.textContent = 'Listo.';
-          post(token);
-        }).catch(function(error) {
-          if (button) button.disabled = false;
-          status.textContent = 'No se pudo obtener el token (' + error.message +
-            '). Tocá Submit para reintentar.';
-        });
       });
-    }, 50);
+    }
   }
-  show();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', show);
+  } else {
+    show();
+  }
 })();"#.to_string()
     }
 

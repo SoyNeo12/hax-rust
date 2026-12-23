@@ -277,7 +277,8 @@ fn favorite_mark(cx: f32, cy: f32, filled: bool, ink: Color) {
 
 fn search(c: &mut Canvas, shell: &Shell, x: f32, y: f32, w: f32, h: f32) {
     let p = theme::get();
-    let focus = shell.focus == Focus::RoomSearch;
+    let focus =
+        super::text_edit::active_field() == super::text_edit::Field::from_focus(Focus::RoomSearch);
     c.ui.fill_round(x, y, w, h, 8.0, p.INPUT);
     c.ui.stroke_round(
         x,
@@ -296,21 +297,17 @@ fn search(c: &mut Canvas, shell: &Shell, x: f32, y: f32, w: f32, h: f32) {
     draw_circle_lines(x + 15.0, cy - 1.0, 4.0, 1.4, p.TEXT_DIM);
     c.ui.line(x + 18.0, cy + 2.0, x + 22.0, cy + 6.0, 1.4, p.TEXT_DIM);
     let tx = x + 31.0;
-    let value = c.ui.truncate(&shell.room_search, w - 46.0, 14.0, false);
-    let (label, ink) = if value.is_empty() {
-        ("Search by name", p.TEXT_DIM)
-    } else {
-        (value.as_str(), p.TEXT)
-    };
-    c.ui.text(label, tx, paint::baseline(y, h, 14.0), 14.0, ink, false);
-    if focus {
-        c.ui.caret(
-            tx + c.ui.width(&value, 14.0, false) + 1.,
-            y + 5.,
-            h - 10.,
-            p.TEXT_HEAD,
-        );
-    }
+    super::text_edit::draw(
+        c.ui,
+        super::text_edit::Field::RoomSearch,
+        Rect::new(tx, y, (w - 46.).max(1.), h),
+        &shell.room_search,
+        14.,
+        0.,
+        Some("Search by name"),
+        p.TEXT,
+        focus,
+    );
     c.hit(x, y, w, h, Action::Focus(Focus::RoomSearch));
 }
 

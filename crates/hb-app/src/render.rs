@@ -197,7 +197,14 @@ impl MatchView {
         }
         let (rw, rh) = vp.raster;
         let (w, h) = (rw as f32, rh as f32);
-        follow(&mut self.center, game, local, vp.world_size, dt);
+        follow(
+            &mut self.center,
+            game,
+            local,
+            vp.world_size,
+            dt,
+            settings.camera_smoothing(),
+        );
         let cam = Camera {
             center: self.center,
             zoom: vp.zoom,

@@ -1,6 +1,10 @@
-use std::io::{self, Write};
+use std::io;
+#[cfg(not(windows))]
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
+#[cfg(not(windows))]
+use std::process::Stdio;
 
 pub(crate) fn hide_window(command: &mut Command) {
     #[cfg(windows)]
@@ -14,47 +18,153 @@ pub(crate) fn hide_window(command: &mut Command) {
 }
 
 pub fn clipboard_set(text: &str) {
-    let script = concat!(
-        "[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false); ",
-        "$s=[Console]::In.ReadToEnd(); Set-Clipboard -Value $s"
-    );
-    let mut command = Command::new("powershell");
-    command
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    hide_window(&mut command);
-    let Ok(mut child) = command.spawn() else {
-        return;
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(text.as_bytes());
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::DataExchange::{
+            CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+        };
+        use windows::Win32::System::Memory::{
+            GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+        };
+
+        const CF_UNICODETEXT: u32 = 13;
+        unsafe {
+            let mut opened = false;
+            for _ in 0..6 {
+                if OpenClipboard(None).is_ok() {
+                    opened = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+            if !opened {
+                return;
+            }
+            let _ = EmptyClipboard();
+            let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+            let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2) else {
+                let _ = CloseClipboard();
+                return;
+            };
+            let ptr = GlobalLock(mem);
+            if ptr.is_null() {
+                let _ = CloseClipboard();
+                return;
+            }
+            std::ptr::copy_nonoverlapping(units.as_ptr(), ptr.cast::<u16>(), units.len());
+            let _ = GlobalUnlock(mem);
+            let _ = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(mem.0)));
+            let _ = CloseClipboard();
+        }
     }
-    let _ = child.wait();
+    #[cfg(not(windows))]
+    {
+        for (program, args) in [
+            ("wl-copy", [].as_slice()),
+            ("xclip", ["-selection", "clipboard"].as_slice()),
+            ("xsel", ["--clipboard", "--input"].as_slice()),
+        ] {
+            let mut command = Command::new(program);
+            command
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let Ok(mut child) = command.spawn() else {
+                continue;
+            };
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            if child.wait().is_ok_and(|s| s.success()) {
+                return;
+            }
+        }
+    }
 }
 
 pub fn clipboard_get() -> Option<String> {
-    let script = concat!(
-        "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new(); ",
-        "$s=Get-Clipboard -Raw; if ($null -ne $s) { [Console]::Out.Write($s) }"
-    );
-    let mut command = Command::new("powershell");
-    command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
-    hide_window(&mut command);
-    let output = command.output().ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HGLOBAL;
+        use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+        use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+
+        const CF_UNICODETEXT: u32 = 13;
+        unsafe {
+            let mut opened = false;
+            for _ in 0..6 {
+                if OpenClipboard(None).is_ok() {
+                    opened = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+            if !opened {
+                return None;
+            }
+            let Ok(handle) = GetClipboardData(CF_UNICODETEXT) else {
+                let _ = CloseClipboard();
+                return None;
+            };
+            let mem = HGLOBAL(handle.0);
+            let ptr = GlobalLock(mem);
+            if ptr.is_null() {
+                let _ = CloseClipboard();
+                return None;
+            }
+            let len = GlobalSize(mem) / 2;
+            let slice = std::slice::from_raw_parts(ptr.cast::<u16>(), len);
+            let units = slice.iter().position(|&u| u == 0).map_or(slice, |p| &slice[..p]);
+            let text = String::from_utf16_lossy(units);
+            let _ = GlobalUnlock(mem);
+            let _ = CloseClipboard();
+            Some(text)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        for (program, args) in [
+            ("wl-paste", ["--no-newline"].as_slice()),
+            ("xclip", ["-selection", "clipboard", "-o"].as_slice()),
+            ("xsel", ["--clipboard", "--output"].as_slice()),
+        ] {
+            let output = Command::new(program)
+                .args(args)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output();
+            let Ok(output) = output else {
+                continue;
+            };
+            if output.status.success() {
+                return Some(String::from_utf8_lossy(&output.stdout).into_owned());
+            }
+        }
+        None
+    }
 }
 
 pub fn open_url(url: &str) -> io::Result<()> {
-    let mut command = Command::new("cmd");
-    command.args(["/C", "start", "", url]);
-    hide_window(&mut command);
-    command.spawn()?;
-    Ok(())
+    #[cfg(windows)]
+    {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "start", "", url]);
+        hide_window(&mut command);
+        command.spawn()?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new("xdg-open")
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        Ok(())
+    }
 }
 
 pub fn restart_app() -> io::Result<()> {

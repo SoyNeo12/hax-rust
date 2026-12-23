@@ -9,6 +9,7 @@ pub(crate) mod countries;
 mod emoji_data;
 mod flags;
 mod font_family;
+pub(crate) mod glass;
 mod glyphs;
 mod image_editor_view;
 mod layout;
@@ -28,11 +29,16 @@ mod room_panel;
 mod screens;
 
 mod settings_view;
+mod text_edit;
 mod updater_view;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
+
+pub(crate) fn text_edit_active() -> bool {
+    text_edit::active_field().is_some()
+}
 
 const LOADER_AUTO: Duration = Duration::from_millis(340);
 const LOADER_FADE: Duration = Duration::from_millis(180);
@@ -211,6 +217,10 @@ pub enum Setting {
     OptNames,
     OptField,
     OptStraight,
+    CameraSmooth,
+    LowLatency,
+    UiMotion,
+    Glass,
     Density,
     GameRes,
     Font,
@@ -242,6 +252,10 @@ pub struct SettingsState {
     pub opt_names: bool,
     pub opt_field: bool,
     pub opt_straight: bool,
+    pub camera_smooth: usize,
+    pub low_latency: bool,
+    pub ui_motion: bool,
+    pub glass: usize,
     pub density: usize,
     pub game_res: usize,
     pub font: usize,
@@ -277,6 +291,15 @@ const FPS_LIMITS: &[(u32, &str)] = &[
 impl SettingsState {
     pub(crate) fn fps_option(&self) -> (u32, &'static str) {
         FPS_LIMITS[self.fps_limit.min(FPS_LIMITS.len() - 1)]
+    }
+
+    pub(crate) fn camera_smoothing(&self) -> f64 {
+        match self.camera_smooth {
+            0 => 1.0,
+            1 => 0.02,
+            3 => 0.09,
+            _ => 0.04,
+        }
     }
 }
 
@@ -315,6 +338,10 @@ impl Default for SettingsState {
             opt_names: false,
             opt_field: false,
             opt_straight: false,
+            camera_smooth: 2,
+            low_latency: false,
+            ui_motion: true,
+            glass: 2,
             density: 1,
             game_res: 0,
             font: 0,
@@ -1026,6 +1053,7 @@ pub struct Shell {
 
     pub input_lag_ms: Option<f32>,
     input_lag_ready_at: Option<Instant>,
+    pub(crate) input_changed_recently: bool,
     pub clock: f32,
     pub settings: SettingsState,
 
@@ -1262,6 +1290,7 @@ impl Shell {
             fps: 0.,
             input_lag_ms: None,
             input_lag_ready_at: None,
+            input_changed_recently: false,
             clock: 0.0,
             settings: saved.settings.clone(),
             settings_scroll: 0.0,
@@ -2530,9 +2559,12 @@ impl Shell {
             None
         };
         self.sfx.update(game, self.settings.sound_crowd, dt);
+        text_edit::tick(dt as f32);
     }
 
     fn update_state(&mut self, dt: f64) {
+        anim::set_reduced(!self.settings.ui_motion);
+        glass::set_level(self.settings.glass);
         let elapsed = if dt.is_finite() { dt.max(0.) } else { 0. };
         let dt = elapsed.min(0.1);
         self.render_dt = if self.replay_export.busy { 0. } else { elapsed };
@@ -2892,9 +2924,11 @@ impl Shell {
     }
 
     pub fn draw(&mut self, ui: &Ui) {
+        glass::begin_frame();
         if ui.select_font(self.settings.font) {
             self.chat.invalidate_layout();
         }
+        text_edit::sync(self.focus, self.focused_text(), ui);
         let mut hits = self.take_frame_hits();
         let mut editor_slider = None;
         let screen_alpha = self.screen_alpha();
@@ -3081,32 +3115,32 @@ impl Shell {
         self.settings_scroll = self.settings_scroll.min(limit);
     }
 
-    pub fn click(&mut self) -> bool {
-        self.click_button(HitButton::Left)
+    pub fn click(&mut self, shift: bool) -> bool {
+        self.click_button(HitButton::Left, shift)
     }
 
     pub fn double_click(&mut self) -> bool {
-        if self.dialog != Dialog::None {
-            return false;
-        }
-        match self.pointed_left() {
-            Some(Action::ChatCaret(_) | Action::Focus(Focus::Chat)) => {
-                self.focus = Focus::Chat;
-                self.chat_editor.select_all();
-                true
+        if self.dialog == Dialog::None {
+            match self.pointed_left() {
+                Some(Action::ChatCaret(_) | Action::Focus(Focus::Chat)) => {
+                    self.focus = Focus::Chat;
+                    self.chat_editor.select_all();
+                    return true;
+                }
+                Some(Action::ChatLog) => return self.chat.select_paragraph(),
+                Some(Action::SelectRoom(i)) if self.screen == Screen::Rooms => {
+                    self.apply(Action::SelectRoom(*i));
+                    self.apply(Action::JoinSelectedRoom);
+                    return true;
+                }
+                _ => {}
             }
-            Some(Action::ChatLog) => self.chat.select_paragraph(),
-            Some(Action::SelectRoom(i)) if self.screen == Screen::Rooms => {
-                self.apply(Action::SelectRoom(*i));
-                self.apply(Action::JoinSelectedRoom);
-                true
-            }
-            _ => false,
         }
+        self.text_double_click()
     }
 
     pub fn right_click(&mut self) -> bool {
-        self.click_button(HitButton::Right)
+        self.click_button(HitButton::Right, false)
     }
 
     fn pointed_left(&self) -> Option<&Action> {
@@ -3119,7 +3153,7 @@ impl Shell {
             .map(|h| &h.action)
     }
 
-    fn click_button(&mut self, button: HitButton) -> bool {
+    fn click_button(&mut self, button: HitButton, shift: bool) -> bool {
         let point = self.mouse;
 
         let mut found = None;
@@ -3144,6 +3178,7 @@ impl Shell {
         if !matches!(action, Some(Action::ChatLog | Action::ChatScrollBar(_))) {
             self.chat.deselect();
         }
+        text_edit::release();
         self.commit_export_time();
         let action = match action {
             Some(Action::RoomLimitMenu { time }) => Some(Action::OpenSelect {
@@ -3180,6 +3215,18 @@ impl Shell {
             return true;
         }
         match action {
+            Some(Action::Focus(focus)) if button == HitButton::Left => {
+                if let Some(field) = text_edit::Field::from_focus(focus) {
+                    self.focus = focus;
+                    self.sync_text_edit();
+                    if rect.is_some() {
+                        text_edit::press(field, point.0, shift);
+                    }
+                    return true;
+                }
+                self.focus = focus;
+                true
+            }
             Some(Action::ColorAngle(target)) => {
                 self.profile_angle_drag = rect.map(|r| (target, r));
                 self.mouse_held(true);
@@ -3238,6 +3285,10 @@ impl Shell {
     }
 
     pub fn mouse_held(&mut self, down: bool) {
+        if text_edit::dragging() {
+            text_edit::drag(self.mouse.0, down);
+            return;
+        }
         if self.plugins.dragging_code() {
             let target = (down && self.plugins.editing() && self.focus == Focus::PluginScriptCode)
                 .then(|| {
@@ -3645,7 +3696,19 @@ impl Shell {
             self.plugins.paste_code(text);
         } else if self.plugin_field().is_some() {
             for ch in text.chars().filter(|ch| !ch.is_control()) {
-                self.type_char(ch);
+                self.plugin_field_char(ch);
+            }
+        }
+    }
+
+    fn plugin_field_char(&mut self, ch: char) {
+        let selected = std::mem::take(&mut self.plugins.select_field);
+        if let Some((field, max)) = self.plugin_field() {
+            if selected {
+                field.clear();
+            }
+            if field.chars().count() < max {
+                field.push(ch);
             }
         }
     }
@@ -3689,6 +3752,13 @@ impl Shell {
             "copy" => {
                 if let Some(r) = self.chat_editor.selection() {
                     crate::platform::clipboard_set(&self.chat_input()[r]);
+                }
+            }
+            "cut" => {
+                if let Some(r) = self.chat_editor.selection() {
+                    crate::platform::clipboard_set(&self.chat_input()[r]);
+                    self.chat_editor.erase(false);
+                    self.refresh_chat_menu();
                 }
             }
             "paste" => {
@@ -3880,6 +3950,10 @@ impl Shell {
         self.chat_drag = None;
         self.camera_chat = None;
     }
+    pub(crate) fn low_latency(&self) -> bool {
+        self.settings.low_latency
+    }
+
     pub fn game_keyboard_clear(&self) -> bool {
         self.focus == Focus::None
             && self.dialog == Dialog::None
@@ -3903,6 +3977,9 @@ impl Shell {
     ) {
         self.input = input;
         let bits = input.bits();
+        if bits != self.last_input_bits {
+            self.input_changed_recently = true;
+        }
         if self.replay.is_some()
             || !matches!(self.screen, Screen::Game | Screen::Room)
             || bits == self.last_input_bits
@@ -3962,6 +4039,7 @@ impl Shell {
     }
 
     pub(crate) fn finish_input_presentation(&mut self, presented_at: Instant) {
+        self.input_changed_recently = false;
         if let Some(input_at) = self.input_lag_ready_at.take() {
             self.input_lag_ms = Some(
                 presented_at
@@ -4097,58 +4175,144 @@ impl Shell {
         }
     }
 
-    pub fn key_backspace(&mut self) {
+    pub(crate) fn sync_text_edit(&mut self) {
+        text_edit::sync_lite(self.focus, self.focused_text());
+    }
+
+    fn focused_text(&self) -> &str {
+        match text_edit::Field::from_focus(self.focus) {
+            Some(text_edit::Field::Nickname) => &self.nickname,
+            Some(text_edit::Field::Token) => &self.token,
+            Some(text_edit::Field::CreateName) => &self.create.name,
+            Some(text_edit::Field::CreatePass) => &self.create.password,
+            Some(text_edit::Field::RoomPassword) => &self.room_password,
+            Some(text_edit::Field::KickReason) => &self.kick.reason,
+            Some(text_edit::Field::HeaderLink) => &self.header_link,
+            Some(text_edit::Field::RoomSearch) => &self.room_search,
+            Some(text_edit::Field::ProfileSearch) => &self.profile_search,
+            Some(text_edit::Field::FakePing) => &self.fake_ping_input,
+            Some(text_edit::Field::AuthKey) => &self.auth_key_input,
+            Some(text_edit::Field::AuthName) => self
+                .auth_editor
+                .as_ref()
+                .map_or("", |editor| editor.name.as_str()),
+            Some(text_edit::Field::MusicQuery) => &self.music.query,
+            None => "",
+        }
+    }
+
+    fn set_focused_text(&mut self, field: text_edit::Field, value: String) {
+        match field {
+            text_edit::Field::Nickname => self.nickname = value,
+            text_edit::Field::Token => self.token = value,
+            text_edit::Field::CreateName => self.create.name = value,
+            text_edit::Field::CreatePass => self.create.password = value,
+            text_edit::Field::RoomPassword => self.room_password = value,
+            text_edit::Field::KickReason => self.kick.reason = value,
+            text_edit::Field::HeaderLink => self.header_link = value,
+            text_edit::Field::RoomSearch => {
+                self.rooms.projection.take();
+                self.room_search = value;
+            }
+            text_edit::Field::ProfileSearch => {
+                self.profile_search = value;
+                self.rank_scroll = 0.;
+                self.rank_target = 0.;
+            }
+            text_edit::Field::FakePing => {
+                self.fake_ping_input = value;
+                self.commit_fake_ping();
+            }
+            text_edit::Field::AuthKey => self.auth_key_input = value,
+            text_edit::Field::AuthName => {
+                if let Some(editor) = &mut self.auth_editor {
+                    editor.name = value;
+                }
+            }
+            text_edit::Field::MusicQuery => {
+                self.music.query = value;
+                self.music.note_query_changed();
+            }
+        }
+    }
+
+    fn commit_text_edit(&mut self) {
+        let Some(field) = text_edit::active_field() else {
+            return;
+        };
+        let value = text_edit::text();
+        if value != self.focused_text() {
+            self.set_focused_text(field, value);
+        }
+    }
+
+    pub(crate) fn text_shortcut(&mut self, action: &str, ui: &Ui) -> bool {
+        if text_edit::Field::from_focus(self.focus).is_none() {
+            return false;
+        }
+        let handled = match action {
+            "all" => text_edit::select_all(),
+            "copy" => text_edit::copy(),
+            "cut" => text_edit::cut(ui),
+            "paste" => {
+                if let Some(text) = crate::platform::clipboard_get() {
+                    text_edit::paste(&text, ui)
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if handled && action != "copy" {
+            self.commit_text_edit();
+        }
+        handled
+    }
+
+    pub(crate) fn text_caret(
+        &mut self,
+        dir: i32,
+        to_end: bool,
+        extend: bool,
+        word: bool,
+        ui: &Ui,
+    ) -> bool {
+        if text_edit::Field::from_focus(self.focus).is_none() {
+            return false;
+        }
+        text_edit::move_caret(dir, to_end, extend, word, ui)
+    }
+
+    pub(crate) fn text_delete(&mut self, ui: &Ui) -> bool {
+        if text_edit::Field::from_focus(self.focus).is_none() {
+            return false;
+        }
+        let done = text_edit::erase(true, ui);
+        if done {
+            self.commit_text_edit();
+        }
+        done
+    }
+
+    pub(crate) fn text_double_click(&mut self) -> bool {
+        if text_edit::Field::from_focus(self.focus).is_none() {
+            return false;
+        }
+        text_edit::select_word()
+    }
+
+    pub fn key_backspace(&mut self, ui: &Ui) {
+        if text_edit::Field::from_focus(self.focus).is_some() {
+            if text_edit::erase(false, ui) {
+                self.commit_text_edit();
+            }
+            return;
+        }
         match self.focus {
             Focus::Chat => {
                 if self.chat_editor.erase(false) {
                     self.refresh_chat_menu();
                 }
-            }
-            Focus::Nickname => {
-                self.nickname.pop();
-            }
-            Focus::Token => {
-                self.token.pop();
-            }
-            Focus::CreateName => {
-                self.create.name.pop();
-            }
-            Focus::CreatePass => {
-                self.create.password.pop();
-            }
-            Focus::RoomPassword => {
-                self.room_password.pop();
-            }
-            Focus::KickReason => {
-                self.kick.reason.pop();
-            }
-            Focus::HeaderLink => {
-                self.header_link.pop();
-            }
-            Focus::RoomSearch => {
-                self.rooms.projection.take();
-                self.room_search.pop();
-            }
-            Focus::ProfileSearch => {
-                self.profile_search.pop();
-                self.rank_scroll = 0.;
-                self.rank_target = 0.;
-            }
-            Focus::FakePing => {
-                self.fake_ping_input.pop();
-                self.commit_fake_ping();
-            }
-            Focus::AuthKey => {
-                self.auth_key_input.pop();
-            }
-            Focus::AuthName => {
-                if let Some(editor) = &mut self.auth_editor {
-                    editor.name.pop();
-                }
-            }
-            Focus::MusicQuery => {
-                self.music.query.pop();
-                self.music.note_query_changed();
             }
             Focus::MusicDialog => self.music.note_dialog_backspace(),
             Focus::PluginValue | Focus::PluginScriptName => {
@@ -4166,92 +4330,24 @@ impl Shell {
             }
             Focus::ThemeEditorName | Focus::ThemeEditorValue => theme_editor::backspace(),
             Focus::ReplayFrom | Focus::ReplayTo => self.replay_export.backspace(),
-            Focus::None => {}
+            _ => {}
         }
     }
 
-    pub fn type_char(&mut self, ch: char) {
+    pub fn type_char(&mut self, ch: char, ui: &Ui) {
         if ch.is_control() {
+            return;
+        }
+        if text_edit::Field::from_focus(self.focus).is_some() {
+            if text_edit::insert_char(ch, ui) {
+                self.commit_text_edit();
+            }
             return;
         }
         match self.focus {
             Focus::Chat => {
                 if self.chat_editor.insert(ch) {
                     self.refresh_chat_menu();
-                }
-            }
-            Focus::Nickname => {
-                if self.nickname.encode_utf16().count() + ch.len_utf16() <= layout::NICK_UNITS {
-                    self.nickname.push(ch);
-                }
-            }
-            Focus::Token => {
-                if self.token.chars().count() < 8192 && !ch.is_control() {
-                    self.token.push(ch);
-                }
-            }
-            Focus::CreateName => {
-                if self.create.name.chars().count() < 40 {
-                    self.create.name.push(ch);
-                }
-            }
-            Focus::CreatePass => {
-                if self.create.password.chars().count() < 30 {
-                    self.create.password.push(ch);
-                }
-            }
-            Focus::RoomPassword => {
-                if self.room_password.chars().count() < 30 {
-                    self.room_password.push(ch);
-                }
-            }
-            Focus::KickReason => {
-                if self.kick.reason.chars().count() < 140 {
-                    self.kick.reason.push(ch);
-                }
-            }
-            Focus::HeaderLink => {
-                if self.header_link.chars().count() < 200 {
-                    self.header_link.push(ch);
-                }
-            }
-            Focus::RoomSearch => {
-                if self.room_search.chars().count() < 80 {
-                    self.rooms.projection.take();
-                    self.room_search.push(ch);
-                }
-            }
-            Focus::ProfileSearch => {
-                if self.profile_search.chars().count() < 80 {
-                    self.profile_search.push(ch);
-                    self.rank_scroll = 0.;
-                    self.rank_target = 0.;
-                }
-            }
-            Focus::FakePing => {
-                if self.fake_ping_input.chars().count() < 12
-                    && (ch.is_ascii_digit() || (ch == '-' && self.fake_ping_input.is_empty()))
-                {
-                    self.fake_ping_input.push(ch);
-                    self.commit_fake_ping();
-                }
-            }
-            Focus::AuthKey => {
-                if self.auth_key_input.chars().count() < 1024 {
-                    self.auth_key_input.push(ch);
-                }
-            }
-            Focus::AuthName => {
-                if let Some(editor) = &mut self.auth_editor {
-                    if editor.name.encode_utf16().count() + ch.len_utf16() <= layout::NICK_UNITS {
-                        editor.name.push(ch);
-                    }
-                }
-            }
-            Focus::MusicQuery => {
-                if self.music.query.chars().count() < 120 {
-                    self.music.query.push(ch);
-                    self.music.note_query_changed();
                 }
             }
             Focus::MusicDialog => self.music.note_dialog_char(ch),
@@ -4269,7 +4365,7 @@ impl Shell {
             Focus::PluginScriptCode => self.plugins.type_code_char(ch),
             Focus::ThemeEditorName | Focus::ThemeEditorValue => theme_editor::type_char(ch),
             Focus::ReplayFrom | Focus::ReplayTo => self.replay_export.type_char(ch),
-            Focus::None => {}
+            _ => {}
         }
     }
 
@@ -6872,6 +6968,8 @@ impl Shell {
                 Setting::OptNames => self.settings.opt_names = !self.settings.opt_names,
                 Setting::OptField => self.settings.opt_field = !self.settings.opt_field,
                 Setting::OptStraight => self.settings.opt_straight = !self.settings.opt_straight,
+                Setting::LowLatency => self.settings.low_latency = !self.settings.low_latency,
+                Setting::UiMotion => self.settings.ui_motion = !self.settings.ui_motion,
                 Setting::Ball3d => self.settings.ball_3d = !self.settings.ball_3d,
                 Setting::ChatCompact => self.settings.chat_compact = !self.settings.chat_compact,
                 _ => {}
@@ -6898,6 +6996,8 @@ impl Shell {
                     Setting::Font => self.settings.font = clamp(index, 22),
                     Setting::ChatSize => self.settings.chat_size = clamp(index, 4),
                     Setting::ChatOpacity => self.settings.chat_opacity = 20 + clamp(index, 17) * 5,
+                    Setting::CameraSmooth => self.settings.camera_smooth = clamp(index, 4),
+                    Setting::Glass => self.settings.glass = clamp(index, 4),
                     _ => {}
                 }
             }

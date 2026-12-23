@@ -334,8 +334,20 @@ pub(super) fn surface_angle(
         14.0,
         Color::new(0.0, 0.0, 0.0, 0.32),
     );
-    c.ui.fill_linear_grad_round(x, y, w, h, radius, angle, top, bottom);
-    c.ui.stroke_round(x, y, w, h, radius, 1.0, Color::new(1.0, 1.0, 1.0, 0.07));
+    if super::glass::level() > 0 {
+        c.ui.glass_round(
+            x,
+            y,
+            w,
+            h,
+            radius,
+            top,
+            Color::new(1.0, 1.0, 1.0, 0.09),
+        );
+    } else {
+        c.ui.fill_linear_grad_round(x, y, w, h, radius, angle, top, bottom);
+        c.ui.stroke_round(x, y, w, h, radius, 1.0, Color::new(1.0, 1.0, 1.0, 0.07));
+    }
 }
 
 fn panel(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32) {
@@ -379,10 +391,9 @@ fn label_input(
     w: f32,
     label: &str,
     value: &str,
-    focus: bool,
-    action: Action,
+    focus: Focus,
 ) -> Rect {
-    label_input_w(c, x, y, w, None, label, value, focus, action)
+    label_input_w(c, x, y, w, None, label, value, focus)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -394,8 +405,7 @@ fn label_input_w(
     label_w: Option<f32>,
     label: &str,
     value: &str,
-    focus: bool,
-    action: Action,
+    focus: Focus,
 ) -> Rect {
 
     let h = 28.0;
@@ -412,6 +422,8 @@ fn label_input_w(
     let input_w = (x + w - 4.0 - input_x).max(10.0);
     let input_y = y + 4.0;
     let input_h = 20.0;
+    let focused = super::text_edit::active_field() == super::text_edit::Field::from_focus(focus)
+        && super::text_edit::Field::from_focus(focus).is_some();
     let hover = c.hovered(input_x, input_y, input_w, input_h);
     c.ui.fill_round(
         input_x,
@@ -427,8 +439,8 @@ fn label_input_w(
         input_w,
         input_h,
         paint::radius::CONTROL,
-        if focus { 1.5 } else { 1.0 },
-        if focus {
+        if focused { 1.5 } else { 1.0 },
+        if focused {
             theme::get().ACCENT
         } else if hover {
             theme::get().accent(0.45)
@@ -436,30 +448,35 @@ fn label_input_w(
             Color::new(1.0, 1.0, 1.0, 0.09)
         },
     );
-    let text_x = input_x + 10.0;
-    let baseline = paint::baseline(input_y, input_h, 14.0);
-    c.ui.text(
-        value,
-        text_x,
-        baseline,
-        14.0,
-        if value.is_empty() {
-            theme::get().TEXT_DIM
-        } else {
-            theme::get().TEXT
-        },
-        false,
-    );
-    if focus {
-        c.ui.caret(
-            text_x + c.ui.width(value, 14.0, false) + 1.0,
-            input_y + 3.0,
-            input_h - 6.0,
+    let rect = Rect::new(input_x, input_y, input_w, input_h);
+    if let Some(field) = super::text_edit::Field::from_focus(focus) {
+        super::text_edit::draw(
+            c.ui,
+            field,
+            rect,
+            value,
+            field.font_size(),
+            field.padding(),
+            None,
             theme::get().TEXT,
+            focused,
+        );
+    } else {
+        c.ui.text(
+            value,
+            input_x + 10.,
+            paint::baseline(input_y, input_h, 14.),
+            14.,
+            if value.is_empty() {
+                theme::get().TEXT_DIM
+            } else {
+                theme::get().TEXT
+            },
+            false,
         );
     }
-    c.hit(input_x, input_y, input_w, input_h, action);
-    Rect::new(input_x, input_y, input_w, input_h)
+    c.hit(input_x, input_y, input_w, input_h, Action::Focus(focus));
+    rect
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -621,7 +638,8 @@ pub fn header(shell: &Shell, c: &mut Canvas) {
     let go_w = if link_glyph { 34. } else { 26. };
     let gx = right - go_w - 4.;
     let invalid = shell.header_link_error.is_some_and(|t| c.now < t);
-    let focus = shell.focus == Focus::HeaderLink;
+    let focus = super::text_edit::active_field()
+        == super::text_edit::Field::from_focus(Focus::HeaderLink);
     c.ui.fill_round(lx, ly, lw, lh, 8., p.INPUT);
     c.ui.stroke_round(
         lx,
@@ -657,43 +675,22 @@ pub fn header(shell: &Shell, c: &mut Canvas) {
     } else {
         "Link de sala"
     };
-    let empty = shell.header_link.is_empty();
-    let value = c.ui.truncate(
-        if empty {
-            placeholder
-        } else {
-            &shell.header_link
-        },
-        (gx - tx - 6.).max(0.),
+    let ink = if invalid {
+        p.TEAM_RED_TEXT
+    } else {
+        p.TEXT_HEAD
+    };
+    super::text_edit::draw(
+        c.ui,
+        super::text_edit::Field::HeaderLink,
+        Rect::new(tx, ly, (gx - tx - 6.).max(1.), lh),
+        &shell.header_link,
         13.,
-        false,
+        2.,
+        Some(placeholder),
+        ink,
+        focus,
     );
-    c.ui.text(
-        &value,
-        tx,
-        paint::baseline(ly, lh, 13.),
-        13.,
-        if invalid {
-            p.TEAM_RED_TEXT
-        } else if empty {
-            p.TEXT_DIM
-        } else {
-            p.TEXT_HEAD
-        },
-        false,
-    );
-    if focus {
-        c.ui.caret(
-            tx + if empty {
-                0.
-            } else {
-                c.ui.width(&value, 13., false)
-            } + 1.,
-            ly + 7.,
-            lh - 14.,
-            p.TEXT_HEAD,
-        );
-    }
     c.hit(
         lx,
         ly,
@@ -890,8 +887,7 @@ pub fn create_room(shell: &Shell, c: &mut Canvas) {
         Some(100.0),
         "Room name:",
         &shell.create.name,
-        shell.focus == Focus::CreateName,
-        Action::Focus(Focus::CreateName),
+        Focus::CreateName,
     );
     iy += 31.0;
     label_input_w(
@@ -902,8 +898,7 @@ pub fn create_room(shell: &Shell, c: &mut Canvas) {
         Some(100.0),
         "Password:",
         &shell.create.password,
-        shell.focus == Focus::CreatePass,
-        Action::Focus(Focus::CreatePass),
+        Focus::CreatePass,
     );
     iy += 31.0;
     let player_counts: Vec<String> = (2..=super::MAX_ROOM_PLAYERS)
@@ -987,8 +982,7 @@ pub fn room_password(shell: &Shell, c: &mut Canvas) {
         iw,
         "Password:",
         &shell.room_password,
-        shell.focus == Focus::RoomPassword,
-        Action::Focus(Focus::RoomPassword),
+        Focus::RoomPassword,
     );
 
     let half = (iw - 6.0) / 2.0;
@@ -2435,8 +2429,7 @@ fn kick_dialog(shell: &Shell, c: &mut Canvas) {
         iw,
         "Reason: ",
         &shell.kick.reason,
-        shell.focus == Focus::KickReason,
-        Action::Focus(Focus::KickReason),
+        Focus::KickReason,
     );
     iy += 31.0;
     let ban_label = format!(
@@ -2659,8 +2652,9 @@ fn simple_dialog_button_action(
 fn join_dialog(shell: &Shell, c: &mut Canvas) {
     let width = c.width();
     let height = c.height();
-    let w = 420.0_f32.min(width - 20.0);
-    let h = 170.0;
+    let w = 460.0_f32.min(width - 20.0);
+    let show_input = !shell.captcha_active;
+    let h = if show_input { 220.0 } else { 170.0 };
     let x = (width - w) / 2.0;
     let y = (height - h) / 2.0 + shell.dialog_slide();
     panel(c, x, y, w, h);
@@ -2670,20 +2664,45 @@ fn join_dialog(shell: &Shell, c: &mut Canvas) {
     let mut ty = y + 10.0 + TITLE_BLOCK;
     let status = if shell.captcha_active {
         "Completá la verificación en la ventana que se abrió."
+    } else if shell.pending_host.is_some() {
+        "Pegá el token headless (thr1...) para crear la sala."
     } else if let Some(error) = shell.captcha_error.as_deref() {
         error
     } else {
-        "Se necesita verificación para continuar."
+        "Pegá el token de verificación para continuar."
     };
     for line in wrap(status, w - 20.0, 14.0).into_iter().take(3) {
         c.ui.text(line.as_str(), ix, paint::baseline(ty, 19.6, 14.0), 14.0, theme::get().TEXT, false);
         ty += 19.6;
     }
 
+    if show_input {
+        if let Some(error) = shell.captcha_error.as_deref() {
+            if !shell.pending_host.is_some() {
+                for line in wrap(error, w - 20.0, 12.0).into_iter().take(2) {
+                    c.ui.text(line.as_str(), ix, paint::baseline(ty, 16.0, 12.0), 12.0, theme::get().TEAM_RED_TEXT, false);
+                    ty += 16.0;
+                }
+            }
+        }
+        label_input_w(
+            c,
+            ix,
+            y + h - 78.0,
+            w - 20.0,
+            Some(44.0),
+            "Token",
+            &shell.token,
+            Focus::Token,
+        );
+    }
+
     let by = y + h - 35.0;
     let half = ((w - 26.0) / 2.0).max(80.0);
     button(c, ix, by, half, 25.0, "Cancelar", ButtonStyle::Blue, Action::CloseDialog);
-    if !shell.captcha_active {
+    if show_input {
+        button(c, ix + half + 6.0, by, half, 25.0, "Continuar", ButtonStyle::Green, Action::ConfirmJoin);
+    } else {
         button(c, ix + half + 6.0, by, half, 25.0, "Reintentar", ButtonStyle::Green, Action::RetryCaptcha);
     }
 }

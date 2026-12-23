@@ -14,15 +14,36 @@ fn tools_dir() -> PathBuf {
 }
 
 fn bin_name() -> &'static str {
-    "yt-dlp.exe"
+    #[cfg(windows)]
+    {
+        "yt-dlp.exe"
+    }
+    #[cfg(not(windows))]
+    {
+        "yt-dlp"
+    }
 }
 
 fn release_asset_name() -> Option<&'static str> {
-
-    if cfg!(target_arch = "x86_64") {
-        Some("yt-dlp.exe")
-    } else {
-        Some("yt-dlp_x86.exe")
+    #[cfg(windows)]
+    {
+        if cfg!(target_arch = "x86_64") {
+            Some("yt-dlp.exe")
+        } else {
+            Some("yt-dlp_x86.exe")
+        }
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        Some("yt-dlp_linux")
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        Some("yt-dlp_linux_aarch64")
+    }
+    #[cfg(not(any(windows, all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))))]
+    {
+        None
     }
 }
 
@@ -31,12 +52,17 @@ fn managed_path() -> PathBuf {
 }
 
 fn path_binary() -> Option<PathBuf> {
-    let name = bin_name();
+    #[cfg(windows)]
+    let names: &[&str] = &["yt-dlp.exe", "yt-dlp"];
+    #[cfg(not(windows))]
+    let names: &[&str] = &["yt-dlp"];
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
-        let cand = dir.join(name);
-        if cand.is_file() {
-            return Some(cand);
+        for name in names {
+            let cand = dir.join(name);
+            if cand.is_file() {
+                return Some(cand);
+            }
         }
     }
     None
@@ -80,6 +106,11 @@ fn download_to(url: &str, dest: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(&tmp);
         e.to_string()
     })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o755));
+    }
     Ok(())
 }
 

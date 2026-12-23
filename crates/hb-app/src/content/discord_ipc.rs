@@ -7,71 +7,120 @@ use std::{
 const CLIENT: &str = "1534602070668218498";
 const TIMEOUT: Duration = Duration::from_millis(1200);
 const MAX: usize = 64 * 1024;
-struct Pipe(std::fs::File);
+struct Pipe {
+    #[cfg(windows)]
+    file: std::fs::File,
+    #[cfg(not(windows))]
+    stream: std::os::unix::net::UnixStream,
+}
 impl Read for Pipe {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-        use std::os::windows::io::AsRawHandle;
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn PeekNamedPipe(
-                h: *mut std::ffi::c_void,
-                data: *mut u8,
-                n: u32,
-                read: *mut u32,
-                available: *mut u32,
-                left: *mut u32,
-            ) -> i32;
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn PeekNamedPipe(
+                    h: *mut std::ffi::c_void,
+                    data: *mut u8,
+                    n: u32,
+                    read: *mut u32,
+                    available: *mut u32,
+                    left: *mut u32,
+                ) -> i32;
+            }
+            let until = Instant::now() + TIMEOUT;
+            loop {
+                let mut available = 0;
+                let null = std::ptr::null_mut();
+                if unsafe {
+                    PeekNamedPipe(
+                        self.file.as_raw_handle(),
+                        std::ptr::null_mut(),
+                        0,
+                        null,
+                        &mut available,
+                        null,
+                    )
+                } == 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                if available > 0 {
+                    let n = b.len().min(available as usize);
+                    return self.file.read(&mut b[..n]);
+                }
+                if Instant::now() >= until {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(Duration::from_millis(8));
+            }
         }
-        let until = Instant::now() + TIMEOUT;
-        loop {
-            let mut available = 0;
-            let null = std::ptr::null_mut();
-            if unsafe {
-                PeekNamedPipe(
-                    self.0.as_raw_handle(),
-                    std::ptr::null_mut(),
-                    0,
-                    null,
-                    &mut available,
-                    null,
-                )
-            } == 0
-            {
-                return Err(io::Error::last_os_error());
-            }
-            if available > 0 {
-                let n = b.len().min(available as usize);
-                return self.0.read(&mut b[..n]);
-            }
-            if Instant::now() >= until {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            std::thread::sleep(Duration::from_millis(8));
+        #[cfg(not(windows))]
+        {
+            self.stream.read(b)
         }
     }
 }
-#[cfg(windows)]
 impl Write for Pipe {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-        self.0.write(b)
+        #[cfg(windows)]
+        {
+            self.file.write(b)
+        }
+        #[cfg(not(windows))]
+        {
+            self.stream.write(b)
+        }
     }
     fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+        #[cfg(windows)]
+        {
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            self.stream.flush()
+        }
     }
 }
 fn connect() -> io::Result<Pipe> {
-    use std::os::windows::fs::OpenOptionsExt;
-    for i in 0..10 {
-        if let Ok(file) = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .security_qos_flags(0x0010_0000 | 0x0001_0000)
-            .open(format!(r"\\.\pipe\discord-ipc-{i}"))
-        {
-            return Ok(Pipe(file));
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        for i in 0..10 {
+            if let Ok(file) = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .security_qos_flags(0x0010_0000 | 0x0001_0000)
+                .open(format!(r"\\.\pipe\discord-ipc-{i}"))
+            {
+                return Ok(Pipe { file });
+            }
         }
+        Err(io::ErrorKind::NotConnected.into())
     }
-    Err(io::ErrorKind::NotConnected.into())
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::net::UnixStream;
+        let bases: Vec<std::path::PathBuf> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .map(std::path::PathBuf::from)
+            .chain(std::iter::once(std::env::temp_dir()))
+            .collect();
+        for base in bases {
+            for i in 0..10 {
+                let path = base.join(format!("discord-ipc-{i}"));
+                if let Ok(stream) = UnixStream::connect(&path) {
+                    stream.set_read_timeout(Some(TIMEOUT)).ok();
+                    stream.set_write_timeout(Some(TIMEOUT)).ok();
+                    return Ok(Pipe { stream });
+                }
+            }
+        }
+        Err(io::ErrorKind::NotConnected.into())
+    }
 }
 fn write_frame(w: &mut impl Write, op: u32, data: &[u8]) -> io::Result<()> {
     if data.len() > MAX {

@@ -70,7 +70,7 @@ pub(crate) fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
             }
             shell.draw(&ui);
             let draw_and_update = now.elapsed();
-            present_frame(now, 0).await;
+            present_frame(now, 0, false, false).await;
             if let Some(start) = begin {
                 cpu += draw_and_update;
                 intervals.push(now.elapsed());

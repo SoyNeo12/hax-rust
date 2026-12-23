@@ -214,6 +214,25 @@ impl UpdaterState {
     }
 }
 
+fn release_asset_name() -> &'static str {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        "linux-x86_64.zip"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        "linux-aarch64.zip"
+    }
+    #[cfg(windows)]
+    {
+        ".zip"
+    }
+    #[cfg(not(any(windows, all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))))]
+    {
+        ".zip"
+    }
+}
+
 fn fetch_release() -> Result<Release, String> {
     let agent = agent(Duration::from_secs(20));
     let response = agent
@@ -227,16 +246,52 @@ fn fetch_release() -> Result<Release, String> {
         .map_err(|error| format!("respuesta ilegible: {error}"))?;
     let release: GithubRelease =
         serde_json::from_str(&body).map_err(|error| format!("respuesta inválida: {error}"))?;
+    let wanted = release_asset_name();
     let asset = release
         .assets
         .iter()
-        .find(|asset| asset.name.to_ascii_lowercase().ends_with(".zip"))
-        .ok_or_else(|| "la release no tiene un zip".to_string())?;
+        .find(|asset| {
+            let name = asset.name.to_ascii_lowercase();
+            if cfg!(windows) {
+                name.ends_with(".zip") && !name.contains("linux")
+            } else {
+                name.contains(wanted) || (wanted == ".zip" && name.ends_with(".zip"))
+            }
+        })
+        .or_else(|| {
+            release
+                .assets
+                .iter()
+                .find(|asset| asset.name.to_ascii_lowercase().ends_with(".zip"))
+        })
+        .ok_or_else(|| "la release no tiene un paquete compatible".to_string())?;
     Ok(Release {
         version: version::normalize(&release.tag_name),
         url: asset.browser_download_url.clone(),
         size: asset.size,
     })
+}
+
+fn app_exe_name() -> &'static str {
+    #[cfg(windows)]
+    {
+        "panda-hb.exe"
+    }
+    #[cfg(not(windows))]
+    {
+        "panda-hb"
+    }
+}
+
+fn helper_name() -> &'static str {
+    #[cfg(windows)]
+    {
+        "hax-rust-helper.exe"
+    }
+    #[cfg(not(windows))]
+    {
+        "hax-rust-helper"
+    }
 }
 
 fn install(release: &Release, progress: &Arc<Mutex<Progress>>) -> Result<(), String> {
@@ -258,15 +313,23 @@ fn install(release: &Release, progress: &Arc<Mutex<Progress>>) -> Result<(), Str
     extract(&package, &stage)?;
 
     let root = find_exe(&stage)
-        .ok_or_else(|| "el zip no contiene panda-hb.exe".to_string())?;
+        .ok_or_else(|| format!("el zip no contiene {}", app_exe_name()))?;
     let _ = fs::write(root.join("version.txt"), format!("{}\n", release.version));
     set(progress, Status::Installing, 100, "");
 
-    let helper = temp.join("hax-rust-helper.exe");
+    let helper = temp.join(helper_name());
     fs::copy(&exe, &helper).map_err(|error| error.to_string())?;
-    let loader = install_dir.join("WebView2Loader.dll");
-    if loader.is_file() {
-        let _ = fs::copy(loader, temp.join("WebView2Loader.dll"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&helper, fs::Permissions::from_mode(0o755));
+    }
+    #[cfg(windows)]
+    {
+        let loader = install_dir.join("WebView2Loader.dll");
+        if loader.is_file() {
+            let _ = fs::copy(loader, temp.join("WebView2Loader.dll"));
+        }
     }
 
     let mut command = Command::new(&helper);
@@ -331,22 +394,36 @@ fn extract(package: &Path, stage: &Path) -> Result<(), String> {
     if tar.output().is_ok_and(|output| output.status.success()) {
         return Ok(());
     }
-    let script = format!(
-        "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-        quote(package),
-        quote(stage)
-    );
-    let mut powershell = Command::new("powershell");
-    powershell.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-    crate::platform::hide_window(&mut powershell);
-    match powershell.output() {
-        Ok(output) if output.status.success() => Ok(()),
-        _ => Err("no se pudo extraer el zip".to_string()),
+    #[cfg(windows)]
+    {
+        let script = format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+            quote(package),
+            quote(stage)
+        );
+        let mut powershell = Command::new("powershell");
+        powershell.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+        crate::platform::hide_window(&mut powershell);
+        match powershell.output() {
+            Ok(output) if output.status.success() => return Ok(()),
+            _ => {}
+        }
     }
+    #[cfg(not(windows))]
+    {
+        let mut unzip = Command::new("unzip");
+        unzip.arg("-oq").arg(package).arg("-d").arg(stage);
+        crate::platform::hide_window(&mut unzip);
+        if unzip.output().is_ok_and(|output| output.status.success()) {
+            return Ok(());
+        }
+    }
+    Err("no se pudo extraer el zip".to_string())
 }
 
 fn find_exe(dir: &Path) -> Option<PathBuf> {
-    if dir.join("panda-hb.exe").is_file() {
+    let name = app_exe_name();
+    if dir.join(name).is_file() {
         return Some(dir.to_path_buf());
     }
     for entry in fs::read_dir(dir).ok()? {
@@ -391,8 +468,14 @@ fn quote(path: &Path) -> String {
 pub fn run_update_helper(stage: &Path, install: &Path, pid: u32) -> Result<(), String> {
     wait_for(pid);
     copy_tree(stage, install)?;
-    let exe = install.join("panda-hb.exe");
+    let exe = install.join(app_exe_name());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&exe, fs::Permissions::from_mode(0o755));
+    }
     let mut command = Command::new(&exe);
+    command.current_dir(install);
     crate::platform::hide_window(&mut command);
     command
         .spawn()
@@ -433,22 +516,25 @@ fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
 }
 
 fn wait_for(pid: u32) {
-    use std::ffi::c_void;
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
-        fn WaitForSingleObject(handle: *mut c_void, millis: u32) -> u32;
-        fn CloseHandle(handle: *mut c_void) -> i32;
-    }
-    const SYNCHRONIZE: u32 = 0x0010_0000;
-    const INFINITE: u32 = 0xffff_ffff;
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+            fn WaitForSingleObject(handle: *mut c_void, millis: u32) -> u32;
+            fn CloseHandle(handle: *mut c_void) -> i32;
+        }
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        const INFINITE: u32 = 0xffff_ffff;
 
-    unsafe {
-        let handle = OpenProcess(SYNCHRONIZE, 0, pid);
-        if !handle.is_null() {
-            WaitForSingleObject(handle, INFINITE);
-            CloseHandle(handle);
-            return;
+        unsafe {
+            let handle = OpenProcess(SYNCHRONIZE, 0, pid);
+            if !handle.is_null() {
+                WaitForSingleObject(handle, INFINITE);
+                CloseHandle(handle);
+                return;
+            }
         }
     }
     for _ in 0..180 {
@@ -468,4 +554,9 @@ fn process_running(pid: u32) -> bool {
     output.is_ok_and(|output| {
         String::from_utf8_lossy(&output.stdout).contains(&pid.to_string())
     })
+}
+
+#[cfg(not(windows))]
+fn process_running(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
 }

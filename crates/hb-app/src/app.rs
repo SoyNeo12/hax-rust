@@ -57,17 +57,23 @@ fn effective_frame_limit(configured: u32, _music_visible: bool, _active_match: b
 }
 
 fn raise_timer_resolution() {
-
+    #[cfg(windows)]
     unsafe {
         windows::Win32::Media::timeBeginPeriod(1);
     }
 }
 
-pub(crate) async fn present_frame(start: Instant, fps: u32) -> Instant {
-
+pub(crate) async fn present_frame(
+    start: Instant,
+    fps: u32,
+    low_latency: bool,
+    input_changed: bool,
+) -> Instant {
     if fps != 0 {
-
-        let rest = remaining_frame_time(fps, start.elapsed());
+        let mut rest = remaining_frame_time(fps, start.elapsed());
+        if low_latency && input_changed {
+            rest = rest.mul_f32(0.2);
+        }
         if !rest.is_zero() {
             std::thread::sleep(rest);
         }
@@ -130,7 +136,7 @@ pub fn run(
             shell.mouse = mouse_position();
             repeat_all_miniquad_input(&mut edges, subscriber);
             let was_game = shell.accepts_game_keys();
-            handle_input(&mut shell);
+            handle_input(&mut shell, &ui);
             let game_keys = was_game && shell.accepts_game_keys();
             if !game_keys {
                 held.clear();
@@ -172,7 +178,8 @@ pub fn run(
                         && (shell.mouse.0 - x).abs() < 10.0
                         && (shell.mouse.1 - y).abs() < 10.0
                 });
-                shell.click();
+                let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+                shell.click(shift);
                 if double {
 
                     let _ = shell.double_click();
@@ -190,7 +197,13 @@ pub fn run(
                 shell.music.visible,
                 active_match,
             );
-            let presented_at = present_frame(now, fps).await;
+            let presented_at = present_frame(
+                now,
+                fps,
+                shell.low_latency(),
+                shell.input_changed_recently,
+            )
+            .await;
             shell.finish_input_presentation(presented_at);
             if let (Some(profile), Some(u), Some(d), Some(p)) =
                 (&mut profile, updating, drawing, presenting)
@@ -202,7 +215,8 @@ pub fn run(
     Ok(())
 }
 
-fn handle_input(shell: &mut Shell) {
+fn handle_input(shell: &mut Shell, ui: &crate::ui::paint::Ui) {
+    shell.sync_text_edit();
 
     static FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if is_key_pressed(KeyCode::F11) {
@@ -270,12 +284,46 @@ fn handle_input(shell: &mut Shell) {
         || is_key_down(KeyCode::RightControl)
         || is_key_down(KeyCode::LeftSuper)
         || is_key_down(KeyCode::RightSuper);
+    let text_field = crate::ui::text_edit_active();
+    let mut text_shortcut_handled = false;
+    if text_field {
+        for (key, action) in [
+            (KeyCode::A, "all"),
+            (KeyCode::C, "copy"),
+            (KeyCode::X, "cut"),
+            (KeyCode::V, "paste"),
+        ] {
+            if ctrl && is_key_pressed(key) {
+                shell.text_shortcut(action, ui);
+                text_shortcut_handled = true;
+            }
+        }
+        let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+        let word = ctrl;
+        if is_key_pressed(KeyCode::Left) {
+            shell.text_caret(-1, false, shift, word, ui);
+        }
+        if is_key_pressed(KeyCode::Right) {
+            shell.text_caret(1, false, shift, word, ui);
+        }
+        if is_key_pressed(KeyCode::Home) {
+            shell.text_caret(-1, true, shift, false, ui);
+        }
+        if is_key_pressed(KeyCode::End) {
+            shell.text_caret(1, true, shift, false, ui);
+        }
+        if is_key_pressed(KeyCode::Delete) {
+            shell.text_delete(ui);
+        }
+    }
     let chat_modifier = ctrl
+        && !text_field
         && ((is_key_pressed(KeyCode::A) && shell.match_chat_shortcut("all"))
             || (is_key_pressed(KeyCode::C) && shell.match_chat_shortcut("copy"))
+            || (is_key_pressed(KeyCode::X) && shell.match_chat_shortcut("cut"))
             || (is_key_pressed(KeyCode::V) && shell.match_chat_shortcut("paste")));
-    let plugin_modifier = ctrl && shell.plugins.visible;
-    if ctrl && is_key_pressed(KeyCode::V) {
+    let plugin_modifier = ctrl && shell.plugins.visible && !text_field;
+    if ctrl && is_key_pressed(KeyCode::V) && !text_field {
         if let Some(text) = crate::platform::clipboard_get() {
             if shell.focus == Focus::AuthKey {
                 shell.auth_paste(&text);
@@ -361,7 +409,7 @@ fn handle_input(shell: &mut Shell) {
             shell.key_tab();
         }
         if shortcuts[3] {
-            shell.key_backspace();
+            shell.key_backspace(ui);
         }
     }
     if shortcuts[4] && !shell.plugins.visible && shell.focus != Focus::HeaderLink {
@@ -421,8 +469,8 @@ fn handle_input(shell: &mut Shell) {
     }
 
     while let Some(ch) = get_char_pressed() {
-        if !plugin_modifier && !chat_modifier {
-            shell.type_char(ch);
+        if !plugin_modifier && !chat_modifier && !text_shortcut_handled {
+            shell.type_char(ch, ui);
         }
     }
 }

@@ -6,15 +6,10 @@ use super::storage::sanitize_tracks;
 use super::types::{AppState, LyricCue, LyricsResult, RepeatMode, Track, View};
 
 pub const BASE_W: f64 = 360.0;
-
 pub const BASE_H: f64 = 520.0;
-
 pub const MINI_W: f64 = 240.0;
-
 pub const MINI_H: f64 = 178.0;
-
 pub const SCALE_MIN: f64 = 0.7;
-
 pub const SCALE_MAX: f64 = 4.0;
 
 const HISTORY_MAX: usize = 64;
@@ -24,7 +19,6 @@ pub const MIN_VOLUME: f64 = 0.0;
 pub const MAX_VOLUME: f64 = 100.0;
 
 pub const PREV_RESTART_SECONDS: f64 = 3.0;
-
 pub const LYRIC_LEAD_SECONDS: f64 = 0.15;
 
 pub const MAX_RECENT: usize = 30;
@@ -279,15 +273,25 @@ pub fn repeat_title(mode: RepeatMode) -> &'static str {
 }
 
 pub fn local_greeting() -> &'static str {
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetLocalTime(system_time: *mut [u16; 8]);
-    }
-    let mut t = [0; 8];
-    unsafe {
-        GetLocalTime(&mut t);
-    }
-    greeting(t[4] as u32)
+    #[cfg(windows)]
+    let hour = {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetLocalTime(system_time: *mut [u16; 8]);
+        }
+        let mut t = [0u16; 8];
+        unsafe { GetLocalTime(&mut t) };
+        t[4] as u32
+    };
+    #[cfg(not(windows))]
+    let hour = std::process::Command::new("date")
+        .arg("+%H")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or(12);
+    greeting(hour)
 }
 pub fn greeting(hour: u32) -> &'static str {
     if (5..12).contains(&hour) {

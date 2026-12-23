@@ -89,7 +89,14 @@ impl Viewport {
     }
 }
 
-pub fn follow(center: &mut Vec2, game: &Game, local: Option<u32>, world: Vec2, dt: f64) {
+pub fn follow(
+    center: &mut Vec2,
+    game: &Game,
+    local: Option<u32>,
+    world: Vec2,
+    dt: f64,
+    smoothing: f64,
+) {
     let local = local
         .and_then(|id| game.player(id))
         .and_then(|p| game.discs.get(p.disc))
@@ -118,7 +125,7 @@ pub fn follow(center: &mut Vec2, game: &Game, local: Option<u32>, world: Vec2, d
         }
     };
     if target.is_finite() {
-        *center = center.lerp(target, 0.04 * (dt * 60.).clamp(0., 1.));
+        *center = center.lerp(target, smoothing.clamp(0.01, 1.) * (dt * 60.).clamp(0., 1.));
     }
     let bounds = Vec2::new(game.stadium.width, game.stadium.height) - world * 0.5;
     center.x = center.x.clamp(-bounds.x.max(0.), bounds.x.max(0.));

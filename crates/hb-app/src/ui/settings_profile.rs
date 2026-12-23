@@ -259,17 +259,18 @@ pub(in crate::ui) fn profile_overlay(shell: &Shell, c: &mut Canvas) {
             let fy = y + 52.;
             c.ui.fill_round(x + 14., fy, w - 28., 32., 8., p.INPUT);
             let query = &shell.profile_search;
-            c.ui.text(
-                if query.is_empty() {
-                    "Buscar jugador…"
-                } else {
-                    query
-                },
-                x + 24.,
-                fy + 21.,
+            let focus = super::super::text_edit::active_field()
+                == super::super::text_edit::Field::from_focus(Focus::ProfileSearch);
+            super::super::text_edit::draw(
+                c.ui,
+                super::super::text_edit::Field::ProfileSearch,
+                Rect::new(x + 14., fy, w - 28., 32.),
+                query,
                 13.,
+                10.,
+                Some("Buscar jugador…"),
                 p.TEXT,
-                false,
+                focus,
             );
             c.hit(
                 x + 14.,

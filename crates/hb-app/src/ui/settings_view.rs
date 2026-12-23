@@ -120,6 +120,8 @@ pub(super) fn setting_options(setting: super::Setting) -> Vec<String> {
                 .map(|value| value.to_string())
                 .collect();
         }
+        super::Setting::CameraSmooth => &["Instantáneo", "Suave", "Normal", "Cinemático"],
+        super::Setting::Glass => &["Desactivado", "Suave", "Equilibrado", "Intenso"],
         _ => &[],
     };
     values.iter().map(|value| (*value).to_string()).collect()
@@ -256,32 +258,22 @@ fn spaced_text(
 }
 
 fn settings_card_box(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32, hover: bool) {
-    let radius = 12.0;
-    c.ui.fill_round(
-        x,
-        y,
-        w,
-        h,
-        radius,
-        if hover {
-            settings_card_hover_fill()
-        } else {
-            settings_card_fill()
-        },
-    );
-    c.ui.stroke_round(
-        x,
-        y,
-        w,
-        h,
-        radius,
-        1.0,
-        if hover {
-            theme::get().accent(0.38)
-        } else {
-            settings_line()
-        },
-    );
+    let radius = 13.0;
+    let p = theme::get();
+    let tint = if hover {
+        settings_card_hover_fill()
+    } else {
+        settings_card_fill()
+    };
+    let border = if hover {
+        p.accent(0.48)
+    } else {
+        settings_line()
+    };
+    c.ui.glass_card(x, y, w, h, radius, tint, border);
+    if hover {
+        c.ui.fill_round(x + 1.0, y + 6.0, 2.5, (h - 12.0).max(1.0), 1.25, p.ACCENT_BRIGHT);
+    }
 }
 
 struct SettingsCursor {
@@ -342,10 +334,50 @@ fn settings_toggle(
     cursor.y += h + m.gap;
 }
 
+fn settings_toggle_hint(
+    c: &mut Canvas,
+    x: f32,
+    w: f32,
+    cursor: &mut SettingsCursor,
+    label: &str,
+    hint: &str,
+    on: bool,
+    action: Action,
+) {
+    let m = cursor.m;
+    let h = m.hinted_row_h();
+    let y = cursor.y;
+    let hover = c.hovered(x, y, w, h);
+    settings_card_box(c, x, y, w, h, hover);
+    let title_h = m.title * 1.45;
+    c.ui.text_semibold(
+        label,
+        x + m.pad_x,
+        paint::baseline(y + m.pad_y, title_h, m.title),
+        m.title,
+        theme::get().TEXT_HEAD,
+    );
+    c.ui.text(
+        hint,
+        x + m.pad_x,
+        paint::baseline(y + m.pad_y + title_h + 3.0, m.hint * 1.45, m.hint),
+        m.hint,
+        theme::get().TEXT_DIM,
+        false,
+    );
+    settings_switch(c, x + w - m.pad_x - 38.0, y + (h - 22.0) / 2.0, label, on);
+    c.hit(x, y, w, h, action);
+    cursor.y += h + m.gap;
+}
+
 fn settings_switch(c: &mut Canvas, x: f32, y: f32, label: &str, on: bool) {
     let target = if on { 1.0 } else { 0.0 };
     let t = anim::to(anim::key("switch") ^ anim::key(label), target, target, 20.0);
-    let track = screens::mix(themed_alpha(0.20), theme::get().ACCENT, t);
+    let p = theme::get();
+    if t > 0.01 {
+        c.ui.fill_round(x - 3.0, y - 3.0, 44.0, 28.0, 14.0, p.accent(0.14 * t));
+    }
+    let track = screens::mix(themed_alpha(0.20), p.ACCENT, t);
     c.ui.fill_round(x, y, 38.0, 22.0, 11.0, track);
     let thumb = screens::mix(
         theme::get().TEXT_HEAD,
@@ -521,7 +553,8 @@ fn settings_fake_ping_row(
     let field_w = 170.0f32.min((w - m.pad_x * 2.0 - 60.0).max(90.0));
     let field_x = x + w - m.pad_x - clear_w - field_w;
     let field_y = y + (h - m.ctl) / 2.0;
-    let focused = shell.focus == Focus::FakePing;
+    let focused =
+        super::text_edit::active_field() == super::text_edit::Field::from_focus(Focus::FakePing);
     c.ui.fill_round(
         field_x,
         field_y,
@@ -543,23 +576,16 @@ fn settings_fake_ping_row(
             theme::get().accent(0.26)
         },
     );
-    let shown = if shell.fake_ping_input.is_empty() {
-        "Ping falso"
-    } else {
-        &shell.fake_ping_input
-    };
-    let color = if shell.fake_ping_input.is_empty() {
-        theme::get().TEXT_DIM
-    } else {
-        theme::get().TEXT
-    };
-    c.ui.text(
-        &c.ui.truncate(shown, field_w - 16.0, m.fs, false),
-        field_x + 8.0,
-        paint::baseline(field_y, m.ctl, m.fs),
+    super::text_edit::draw(
+        c.ui,
+        super::text_edit::Field::FakePing,
+        Rect::new(field_x, field_y, field_w, m.ctl),
+        &shell.fake_ping_input,
         m.fs,
-        color,
-        false,
+        8.,
+        Some("Ping falso"),
+        theme::get().TEXT,
+        focused,
     );
     c.hit(
         field_x,
@@ -771,29 +797,53 @@ pub fn settings_dialog(shell: &Shell, c: &mut Canvas) {
     let y = rect.y + (1.0 - shell.dialog_alpha()) * 10.0;
     let w = rect.w;
     let h = rect.h;
-    let radius = 18.0;
+    let radius = 20.0;
     let p = theme::get();
-    c.ui.soft_shadow(x, y, w, h, radius, 40., 16., Color::new(0., 0., 0., 0.45));
-    c.ui.fill_linear_grad_round(x, y, w, h, radius, 160., p.PANEL3_A, p.PANEL3_B);
-    c.ui.stroke_round(x, y, w, h, radius, 1., p.accent(0.42));
+    c.ui.soft_shadow(x, y + 6., w, h, radius, 54., 22., Color::new(0., 0., 0., 0.52));
+    if super::glass::level() > 0 {
+        c.ui.glass_round(
+            x,
+            y,
+            w,
+            h,
+            radius,
+            p.PANEL3_A,
+            p.accent(0.18),
+        );
+    } else {
+        c.ui.fill_linear_grad_round(x, y, w, h, radius, 160., p.PANEL3_A, p.PANEL3_B);
+        c.ui.stroke_round(x, y, w, h, radius, 1.2, p.accent(0.48));
+    }
     c.ui.fill_hgrad(
         x + radius,
         y + 1.,
         (w - radius * 2.).max(0.),
-        2.,
+        2.5,
         p.ACCENT_BRIGHT,
-        p.ACCENT,
+        p.accent(0.15),
     );
     let compact =
         w < 630.0 || h < 160.0 + SETTINGS_TABS.len() as f32 * (m.tab_h() + 2.0) + 54.0;
-    let head_h = if compact { 45.0 } else { 66.0 };
-    let nav_w = if compact { 0.0 } else { 190.0 };
+    let head_h = if compact { 45.0 } else { 70.0 };
+    let nav_w = if compact { 0.0 } else { 202.0 };
     let nav_y = y + head_h;
     let nav_h = if compact { 34.0 } else { h - head_h };
     let tab = shell.settings.tab.min(SETTINGS_TABS.len() - 1);
-    let title_y = if compact { y + 30. } else { y + 43. };
-    c.ui.text("Ajustes", x + 22., title_y, 22., p.TEXT_HEAD, true);
-    c.ui.fill_rect(x + 1., nav_y, w - 2., 1., settings_line());
+    let title_y = if compact { y + 30. } else { y + 42. };
+    c.ui.fill_round(x + 18., y + 17., 4., 30., 2., p.ACCENT_BRIGHT);
+    c.ui.fill_round(x + 17., y + 16., 6., 32., 3., p.accent(0.22));
+    c.ui.text("Ajustes", x + 32., title_y, 22., p.TEXT_HEAD, true);
+    if !compact {
+        c.ui.text(
+            "Personalizá tu experiencia",
+            x + 33.,
+            y + 57.,
+            11.0,
+            p.TEXT_DIM,
+            false,
+        );
+    }
+    c.ui.fill_hgrad(x + 1., nav_y, w - 2., 1., p.accent(0.35), settings_line());
     let close = 30.;
     let cx = x + w - 13. - close;
     let cy = y + (head_h - close) / 2.;
@@ -860,13 +910,35 @@ pub fn settings_dialog(shell: &Shell, c: &mut Canvas) {
             18.,
         );
         if t > 0.001 {
-            c.ui.fill_round(bx, ty, tab_w, bh, 8., p.accent(0.18 * t));
+            if selected {
+                c.ui.fill_linear_grad_round(
+                    bx,
+                    ty,
+                    tab_w,
+                    bh,
+                    9.,
+                    90.,
+                    p.accent(0.28 * t),
+                    p.accent(0.10 * t),
+                );
+                c.ui.stroke_round(bx, ty, tab_w, bh, 9., 1.0, p.accent(0.45 * t));
+            } else {
+                c.ui.fill_round(bx, ty, tab_w, bh, 9., p.accent(0.16 * t));
+            }
         }
         if selected {
             if compact {
-                c.ui.fill_rect(bx + 7., ty + bh - 2., tab_w - 14., 2., p.ACCENT);
+                c.ui.fill_hgrad(
+                    bx + 7.,
+                    ty + bh - 2.,
+                    tab_w - 14.,
+                    2.,
+                    p.ACCENT_BRIGHT,
+                    p.accent(0.2),
+                );
             } else {
-                c.ui.fill_round(bx, ty + 6., 3., bh - 12., 1.5, p.ACCENT);
+                c.ui.fill_round(bx, ty + 5., 3.5, bh - 10., 1.75, p.ACCENT_BRIGHT);
+                c.ui.fill_round(bx - 1., ty + 5., 6., bh - 10., 3., p.accent(0.22));
             }
         }
         let ink = if selected {
@@ -889,6 +961,20 @@ pub fn settings_dialog(shell: &Shell, c: &mut Canvas) {
         c.hit(bx, ty, tab_w, bh, Action::SettingsTab(index));
         by += bh + 2.;
     }
+    if !compact && y + h - by > 52.0 {
+        let fy = y + h - 46.0;
+        c.ui.fill_round(x + 12., fy, nav_w - 24., 34., 9., p.accent(0.07));
+        c.ui.stroke_round(x + 12., fy, nav_w - 24., 34., 9., 1., settings_line());
+        c.ui.text("Atajos de texto", x + 21., fy + 13., 11., p.TEXT_HEAD, true);
+        c.ui.text(
+            "Ctrl+A / C / X / V · arrastrá para seleccionar",
+            x + 21.,
+            fy + 27.,
+            9.5,
+            p.TEXT_DIM,
+            false,
+        );
+    }
 
     let main_x = x + nav_w;
     let main_y = if compact { nav_y + nav_h } else { nav_y };
@@ -899,6 +985,7 @@ pub fn settings_dialog(shell: &Shell, c: &mut Canvas) {
     let content_w = main_w - pad * 2.;
     let hits_before_clip = c.hits.len();
     c.ui.clip(Rect::new(main_x, main_y, main_w, main_h));
+    c.ui.fill_vgrad(main_x, main_y, main_w, 90., p.accent(0.08), Color::new(0., 0., 0., 0.));
     let mut cursor = SettingsCursor {
         top: main_y,
         bottom: main_y + main_h,
@@ -1018,6 +1105,50 @@ fn settings_video_tab(shell: &Shell, c: &mut Canvas, x: f32, w: f32, cursor: &mu
         "FPS Limit",
         s.fps_option().1,
         super::Setting::FpsLimit,
+        true,
+    );
+    settings_group(c, x, w, cursor, "RENDIMIENTO Y FLUIDEZ");
+    settings_option_hint(
+        c,
+        x,
+        w,
+        cursor,
+        "Suavizado de movimiento",
+        Some("Interpola la cámara entre frames para evitar saltos bruscos."),
+        ["Instantáneo", "Suave", "Normal", "Cinemático"]
+            [s.camera_smooth.min(3)],
+        super::Setting::CameraSmooth,
+        true,
+    );
+    settings_toggle_hint(
+        c,
+        x,
+        w,
+        cursor,
+        "Modo baja latencia",
+        "Entrega los cambios de teclado sin esperar al límite de FPS.",
+        s.low_latency,
+        Action::ToggleSetting(super::Setting::LowLatency),
+    );
+    settings_toggle_hint(
+        c,
+        x,
+        w,
+        cursor,
+        "Animaciones suaves",
+        "Desactivá las transiciones de la interfaz para ir más directo.",
+        s.ui_motion,
+        Action::ToggleSetting(super::Setting::UiMotion),
+    );
+    settings_option_hint(
+        c,
+        x,
+        w,
+        cursor,
+        "Glassmorphism",
+        Some("Desenfoque del fondo detrás de paneles y diálogos (requiere GPU)."),
+        ["Desactivado", "Suave", "Equilibrado", "Intenso"][s.glass.min(3)],
+        super::Setting::Glass,
         true,
     );
     settings_group(c, x, w, cursor, "CANCHA");
@@ -1504,10 +1635,10 @@ fn auth_input(
     fs: f32,
     text: &str,
     placeholder: &str,
-    focused: bool,
-    action: Action,
+    focus: Focus,
 ) {
-    let empty = text.is_empty();
+    let field = super::text_edit::Field::from_focus(focus);
+    let focused = field.is_some() && super::text_edit::active_field() == field;
     c.ui.fill_round(x, y, w, h, 9.0, theme::get().INPUT_SOFT);
     c.ui.stroke_round(
         x,
@@ -1522,21 +1653,20 @@ fn auth_input(
             settings_line()
         },
     );
-    let shown = if empty { placeholder } else { text };
-    let color = if empty {
-        theme::get().TEXT_DIM
-    } else {
-        theme::get().TEXT
-    };
-    c.ui.text(
-        &c.ui.truncate(shown, (w - 16.0).max(0.0), fs, false),
-        x + 8.0,
-        paint::baseline(y, h, fs),
-        fs,
-        color,
-        false,
-    );
-    c.hit(x, y, w, h, action);
+    if let Some(field) = field {
+        super::text_edit::draw(
+            c.ui,
+            field,
+            Rect::new(x, y, w, h),
+            text,
+            fs,
+            8.,
+            Some(placeholder),
+            theme::get().TEXT,
+            focused,
+        );
+    }
+    c.hit(x, y, w, h, Action::Focus(focus));
 }
 
 fn settings_auth_tab(shell: &Shell, c: &mut Canvas, x: f32, w: f32, cursor: &mut SettingsCursor) {
@@ -1819,8 +1949,7 @@ fn auth_editor_card(
         m.fs,
         &editor.name,
         "Nombre del perfil",
-        shell.focus == Focus::AuthName,
-        Action::Focus(Focus::AuthName),
+        Focus::AuthName,
     );
     ty += m.ctl + 8.0;
 
@@ -1858,8 +1987,7 @@ fn auth_editor_card(
         m.fs,
         &shell.auth_key_input,
         "Pegá tu private key (idkey...)",
-        shell.focus == Focus::AuthKey,
-        Action::Focus(Focus::AuthKey),
+        Focus::AuthKey,
     );
     ty += m.ctl + 8.0;
 

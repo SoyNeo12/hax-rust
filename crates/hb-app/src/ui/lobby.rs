@@ -33,7 +33,8 @@ pub(super) fn draw(shell: &Shell, c: &mut Canvas) {
     c.ui.stroke_round(f.x, f.y, f.w, f.h, 10., 1., p.accent(0.22));
 
     let r = l.input;
-    let focused = shell.focus == Focus::Nickname;
+    let focused =
+        super::text_edit::active_field() == super::text_edit::Field::from_focus(Focus::Nickname);
     if focused {
         c.ui.fill_round(r.x - 3., r.y - 3., r.w + 6., r.h + 6., 15., p.accent(0.2));
     }
@@ -48,21 +49,17 @@ pub(super) fn draw(shell: &Shell, c: &mut Canvas) {
         if focused { p.ACCENT } else { p.accent(0.32) },
     );
 
-    let len = c.ui.width(&shell.nickname, 15., false);
-    let tx = r.x + 17. - (len + 34. - r.w).max(0.);
-    c.ui.clip(Rect::new(r.x + 12., r.y, (r.w - 24.).max(1.), r.h));
-    c.ui.text(
+    super::text_edit::draw(
+        c.ui,
+        super::text_edit::Field::Nickname,
+        Rect::new(r.x + 12., r.y, (r.w - 24.).max(1.), r.h),
         &shell.nickname,
-        tx,
-        paint::baseline(r.y, r.h, 15.),
         15.,
+        5.,
+        None,
         p.TEXT_HEAD,
-        false,
+        focused,
     );
-    if focused {
-        c.ui.caret(tx + len + 1., r.y + r.h * 0.25, r.h * 0.5, p.TEXT_HEAD);
-    }
-    c.ui.unclip();
     c.hit(r.x, r.y, r.w, r.h, Action::Focus(Focus::Nickname));
 
     let b = l.ok;

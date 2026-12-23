@@ -1,9 +1,15 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::time::Instant;
 
 const EXPIRE: f64 = 0.25;
+static REDUCED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_reduced(reduced: bool) {
+    REDUCED.store(reduced, Ordering::Relaxed);
+}
 
 #[derive(Clone, Copy)]
 struct Track {
@@ -17,10 +23,7 @@ thread_local! {
 }
 
 pub fn reduced() -> bool {
-
-        {
-        false
-    }
+    REDUCED.load(Ordering::Relaxed)
 }
 
 pub fn wave(phase: f32) -> f32 {

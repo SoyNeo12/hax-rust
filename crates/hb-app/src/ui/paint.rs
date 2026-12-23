@@ -922,14 +922,26 @@ impl Ui {
 
     pub fn header_gradient(&self, height: f32) {
         let p = super::theme::get();
-        self.fill_hgrad(
-            0.0,
-            0.0,
-            layout_width(),
-            height,
-            p.HEAD_A,
-            lerp_color(p.HEAD_A, p.HEAD_B, 0.30),
-        );
+        if super::glass::level() > 0 {
+            self.glass_round(
+                0.0,
+                0.0,
+                layout_width(),
+                height,
+                0.0,
+                p.HEAD_A,
+                p.with_alpha(p.TEXT_HEAD, 0.10),
+            );
+        } else {
+            self.fill_hgrad(
+                0.0,
+                0.0,
+                layout_width(),
+                height,
+                p.HEAD_A,
+                lerp_color(p.HEAD_A, p.HEAD_B, 0.30),
+            );
+        }
     }
 
     pub fn fill_vgrad(&self, x: f32, y: f32, w: f32, h: f32, top: Color, bottom: Color) {
@@ -1180,6 +1192,50 @@ impl Ui {
 
     pub fn fill_round(&self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) {
         self.fill_round4(x, y, w, h, [radius; 4], color);
+    }
+
+    pub fn glass_round(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        tint: Color,
+        border: Color,
+    ) {
+        if super::glass::draw(x, y, w, h, radius, tint) {
+            self.fill_hgrad(
+                x + radius,
+                y + 1.0,
+                (w - radius * 2.0).max(0.0),
+                1.0,
+                Color::new(1.0, 1.0, 1.0, 0.22),
+                Color::new(1.0, 1.0, 1.0, 0.02),
+            );
+            self.stroke_round(x, y, w, h, radius, 1.0, border);
+        } else {
+            self.fill_round(x, y, w, h, radius, tint);
+            self.stroke_round(x, y, w, h, radius, 1.0, border);
+        }
+    }
+
+    pub fn glass_card(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        tint: Color,
+        border: Color,
+    ) {
+        if super::glass::cards_enabled() {
+            self.glass_round(x, y, w, h, radius, tint, border);
+        } else {
+            self.fill_round(x, y, w, h, radius, tint);
+            self.stroke_round(x, y, w, h, radius, 1.0, border);
+        }
     }
 
     pub fn fill_round4(&self, x: f32, y: f32, w: f32, h: f32, radii: [f32; 4], color: Color) {

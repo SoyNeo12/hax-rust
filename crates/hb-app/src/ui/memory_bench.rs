@@ -80,7 +80,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     macroquad::Window::from_config(cfg, async move {
         for _ in 0..8 {
             clear_background(BLACK);
-            crate::app::present_frame(Instant::now(), 0).await;
+            crate::app::present_frame(Instant::now(), 0, false, false).await;
         }
         println!(
             "memory_scene width={} height={} dpr={} requested_msaa={msaa} active=10 spectators=30",
@@ -141,7 +141,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 s.update(1. / 60.);
                 s.draw(&ui);
-                crate::app::present_frame(start, 0).await;
+                crate::app::present_frame(start, 0, false, false).await;
                 if frame > 30 {
                     times.push(start.elapsed());
                 }
