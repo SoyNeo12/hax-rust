@@ -36,15 +36,6 @@ Hace falta Rust. La primera vez, `--deps` instala las librerías del sistema
 
 El paquete queda en `target/dist`. El FFmpeg es el del sistema.
 
-## Rendimiento y latencia
-
-- La espera del límite de FPS ocurre justo antes de leer el teclado, y no se
-  acumulan cuadros en la GPU (`vendor/miniquad`, `app/pacing.rs`).
-- Con FPS "Unlimited", los menús se limitan a 240 para no gastar CPU/GPU.
-  Los partidos siguen sin límite.
-- En equipos modestos, un límite de FPS que la máquina sostenga da cuadros más
-  parejos. El glassmorphism se puede apagar en Ajustes > Vídeo.
-
 ## Licencia
 
 MIT - [LICENSE](LICENSE).
