@@ -147,6 +147,7 @@ pub fn run(
                 }
             }
             shell.set_game_input(held.input(), dt);
+            crate::latency::set_input_frame(shell.input_changed_recently);
             let updating = profile.as_ref().map(|_| Instant::now());
             shell.update(dt);
             shell.update_video_export(&ui);

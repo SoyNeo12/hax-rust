@@ -9,6 +9,7 @@ use macroquad::miniquad::{
 };
 use macroquad::prelude::*;
 use std::cell::RefCell;
+use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -245,6 +246,11 @@ struct Resources {
     tried: bool,
     chain: Vec<RenderTarget>,
     size: (u32, u32),
+    /// GL framebuffer ids of `chain`, learnt on the first capture. Asking the driver
+    /// (`glGetIntegerv`) is a synchronous round trip, so it is done once, not per frame.
+    target_fbs: Vec<i32>,
+    default_fb: Option<i32>,
+    last_capture: Option<Instant>,
 }
 
 thread_local! {
@@ -315,6 +321,8 @@ fn ensure_targets(res: &mut Resources, phys_w: u32, phys_h: u32) {
         })
         .collect();
     res.size = (phys_w, phys_h);
+    res.target_fbs.clear();
+    res.last_capture = None;
 }
 
 fn framebuffer_binding() -> i32 {
@@ -327,18 +335,35 @@ fn framebuffer_binding() -> i32 {
 fn capture(res: &mut Resources) {
     let mut gl = unsafe { macroquad::window::get_internal_gl() };
     gl.flush();
+    // Off-screen targets are read back from the driver's framebuffer binding; only the
+    // default framebuffer needs the remembered id (glGetIntegerv is a sync round trip).
+    let on_screen = gl.quad_gl.get_active_render_pass().is_none();
     let ctx = gl.quad_context;
-    let mut source_fb = framebuffer_binding();
+    let mut source_fb = if on_screen {
+        *res.default_fb.get_or_insert_with(framebuffer_binding)
+    } else {
+        framebuffer_binding()
+    };
     let (mut src_w, mut src_h) = (res.size.0 as i32, res.size.1 as i32);
     // Two linear blits: full size to half, half to quarter.
-    for target in &res.chain[..=QUARTER] {
+    for index in 0..=QUARTER {
+        let target = &res.chain[index];
         let dst_w = target.texture.width() as i32;
         let dst_h = target.texture.height() as i32;
         ctx.begin_pass(
             Some(target.render_pass.raw_miniquad_id()),
             PassAction::Nothing,
         );
-        let target_fb = framebuffer_binding();
+        let target_fb = match res.target_fbs.get(index) {
+            Some(&id) => id,
+            None => {
+                let id = framebuffer_binding();
+                if res.target_fbs.len() == index {
+                    res.target_fbs.push(id);
+                }
+                id
+            }
+        };
         unsafe {
             raw_gl::glBindFramebuffer(raw_gl::GL_READ_FRAMEBUFFER, source_fb as u32);
             raw_gl::glBlitFramebuffer(
@@ -369,6 +394,19 @@ fn capture(res: &mut Resources) {
     }
 }
 
+/// How stale the blurred backdrop may get. Menus refresh every frame; during a match
+/// the field behind a panel changes slowly, so the capture (flush, two blits and six
+/// blur passes) runs at ~30 Hz, and even less often on a frame carrying a key press.
+fn capture_interval() -> Duration {
+    if !crate::latency::in_match() {
+        Duration::ZERO
+    } else if crate::latency::input_frame() {
+        Duration::from_millis(100)
+    } else {
+        Duration::from_millis(33)
+    }
+}
+
 pub(crate) fn available() -> bool {
     if !enabled() || super::paint::layout_width() != screen_width() {
         return false;
@@ -392,7 +430,13 @@ pub(crate) fn draw(x: f32, y: f32, w: f32, h: f32, radius: f32, tint: Color) -> 
     let large = w >= 300.0 && h >= 200.0;
     RES.with_borrow_mut(|res| {
         if CAPTURED_FRAME.load(Ordering::Relaxed) != frame {
-            capture(res);
+            let due = res
+                .last_capture
+                .map_or(true, |at| at.elapsed() >= capture_interval());
+            if due {
+                capture(res);
+                res.last_capture = Some(Instant::now());
+            }
             CAPTURED_FRAME.store(frame, Ordering::Relaxed);
         }
         let Some(material) = &res.material else {

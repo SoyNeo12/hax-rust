@@ -4,6 +4,7 @@ mod app;
 mod captcha;
 mod content;
 mod host;
+mod latency;
 mod platform;
 mod recorder;
 mod render;

@@ -260,35 +260,129 @@ pub fn save_file(title: &str, default_name: &str) -> Option<PathBuf> {
     dialog(&script, title, Some(default_name))
 }
 
-pub fn pick_color(seed: &str) -> Option<String> {
-    let rgb = u32::from_str_radix(seed.strip_prefix('#')?, 16).ok()? & 0xffffff;
-    let script = format!(
-        "Add-Type -AssemblyName System.Windows.Forms; \
-         $d=New-Object System.Windows.Forms.ColorDialog; $d.FullOpen=$true; \
-         $d.Color=[Drawing.ColorTranslator]::FromHtml('#{rgb:06x}'); \
-         if($d.ShowDialog() -eq 'OK'){{ Write-Output ($d.Color.R.ToString() + ',' + $d.Color.G + ',' + $d.Color.B) }}"
-    );
-    let mut command = Command::new("powershell");
-    command.args(["-NoProfile", "-STA", "-Command", &script]);
-    hide_window(&mut command);
-    let output = command.output().ok()?;
-    if !output.status.success() {
+/// Parses `#rgb`, `#rrggbb` (with or without `#`) into `0xRRGGBB`.
+fn parse_seed(seed: &str) -> Option<u32> {
+    let digits = seed.trim().trim_start_matches('#');
+    if !digits.is_ascii() {
         return None;
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let text = text.trim();
+    match digits.len() {
+        3 => {
+            let v = u32::from_str_radix(digits, 16).ok()?;
+            let expand = |n: u32| (n & 0xf) * 0x11;
+            Some(expand(v >> 8) << 16 | expand(v >> 4) << 8 | expand(v))
+        }
+        6 => u32::from_str_radix(digits, 16).ok(),
+        _ => None,
+    }
+}
+
+/// Normalises what colour dialogs print (`rgb(r,g,b)`, `#rrggbb`, `#rrrrggggbbbb`,
+/// `r,g,b`) to `#rrggbb`.
+fn parse_dialog_color(output: &str) -> Option<String> {
+    let text = output.trim();
     let text = text
-        .strip_prefix("rgb(")
-        .and_then(|value| value.strip_suffix(')'))
+        .strip_prefix("rgba(")
+        .or_else(|| text.strip_prefix("rgb("))
+        .map(|rest| rest.trim_end_matches(')'))
         .unwrap_or(text);
+    if let Some(hex) = text.strip_prefix('#') {
+        if !hex.is_ascii() {
+            return None;
+        }
+        let channel = |i: usize, width: usize| {
+            u8::from_str_radix(hex.get(i * width..i * width + 2)?, 16).ok()
+        };
+        let (r, g, b) = match hex.len() {
+            6 | 8 => (channel(0, 2)?, channel(1, 2)?, channel(2, 2)?),
+            12 => (channel(0, 4)?, channel(1, 4)?, channel(2, 4)?),
+            _ => return None,
+        };
+        return Some(format!("#{r:02x}{g:02x}{b:02x}"));
+    }
     let mut parts = text.split(',');
-    let mut component = || parts.next()?.trim().parse::<u8>().ok();
+    let mut component = || {
+        let value = parts.next()?.trim().parse::<f32>().ok()?;
+        Some(value.round().clamp(0., 255.) as u8)
+    };
     Some(format!(
         "#{:02x}{:02x}{:02x}",
         component()?,
         component()?,
         component()?
     ))
+}
+
+/// True when [`pick_color`] can show a native dialog on this system.
+pub fn color_dialog_available() -> bool {
+    #[cfg(windows)]
+    {
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *AVAILABLE.get_or_init(|| ["zenity", "kdialog"].iter().any(|name| in_path(name)))
+    }
+}
+
+#[cfg(not(windows))]
+fn in_path(program: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|dir| {
+            std::fs::metadata(dir.join(program))
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
+    })
+}
+
+pub fn pick_color(seed: &str) -> Option<String> {
+    let rgb = parse_seed(seed).unwrap_or(0xffffff) & 0xffffff;
+    #[cfg(windows)]
+    {
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; \
+             $d=New-Object System.Windows.Forms.ColorDialog; $d.FullOpen=$true; \
+             $d.Color=[Drawing.ColorTranslator]::FromHtml('#{rgb:06x}'); \
+             if($d.ShowDialog() -eq 'OK'){{ Write-Output ($d.Color.R.ToString() + ',' + $d.Color.G + ',' + $d.Color.B) }}"
+        );
+        let mut command = Command::new("powershell");
+        command.args(["-NoProfile", "-STA", "-Command", &script]);
+        hide_window(&mut command);
+        let output = command.output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        parse_dialog_color(&String::from_utf8_lossy(&output.stdout))
+    }
+    #[cfg(not(windows))]
+    {
+        let hex = format!("#{rgb:06x}");
+        let mut zenity = Command::new("zenity");
+        zenity
+            .arg("--color-selection")
+            .arg("--title=Color")
+            .arg(format!("--color={hex}"));
+        let mut kdialog = Command::new("kdialog");
+        kdialog
+            .arg("--title")
+            .arg("Color")
+            .arg("--getcolor")
+            .arg("--default")
+            .arg(&hex);
+        for mut command in [zenity, kdialog] {
+            let Ok(output) = command.stdin(Stdio::null()).stderr(Stdio::null()).output() else {
+                continue;
+            };
+            if !output.status.success() {
+                return None;
+            }
+            return parse_dialog_color(&String::from_utf8_lossy(&output.stdout));
+        }
+        eprintln!("Instal\u{e1} zenity o kdialog para elegir colores.");
+        None
+    }
 }
 
 #[cfg(windows)]

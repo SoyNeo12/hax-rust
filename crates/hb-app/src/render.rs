@@ -229,7 +229,13 @@ impl MatchView {
         }
         self.images.prepare(game, settings, local);
         if let Some(d) = game.discs.get(game.ball) {
-            arrow(&cam, vp.world_size, w, h, d.pos, rgba(d.color));
+            let ball = crate::content::ball_style::style();
+            let ink = if ball.mode == crate::content::ball_style::BallMode::Color {
+                ball.color
+            } else {
+                rgba(d.color)
+            };
+            arrow(&cam, vp.world_size, w, h, d.pos, ink);
         }
         for p in &game.players {
             if let Some(d) = game.discs.get(p.disc) {
@@ -446,14 +452,7 @@ fn draw_background(
     let pen = if settings.opt_lines { (z * 1.5).max(1.5) } else { z * 3. };
 
     if settings.opt_lines && corner == 0. {
-        draw_rectangle_lines(
-            left - pen / 2.,
-            top - pen / 2.,
-            rw + pen,
-            rh + pen,
-            pen,
-            col,
-        );
+        pixel_border(left, top, rw, rh, pen, col);
     } else {
         ui.stroke_round(
             left - pen / 2.,
@@ -497,6 +496,29 @@ fn draw_background(
         arc(-gl, Some(true), rgb(0xe56e56));
     }
 }
+/// Rectangular pitch outline made of four solid bars, centred on the pitch edge.
+///
+/// macroquad's `draw_rectangle_lines` only fills `thickness / 2` of the border and
+/// without antialiasing, so with the simplified-lines pen (1.5 px) the bar was 0.75 px
+/// wide and, depending on camera position and zoom, covered no pixel centre at all:
+/// the walls vanished. Whole-pixel widths and edges snapped to the grid keep the
+/// outline at least one pixel thick and stable while the camera moves.
+fn pixel_border(left: f32, top: f32, width: f32, height: f32, pen: f32, color: Color) {
+    let thickness = pen.round().max(1.);
+    let before = (thickness / 2.).floor();
+    let x0 = left.round() - before;
+    let y0 = top.round() - before;
+    let x1 = (left + width).round() - before;
+    let y1 = (top + height).round() - before;
+    let (outer_w, inner_h) = (x1 - x0 + thickness, y1 - y0 - thickness);
+    draw_rectangle(x0, y0, outer_w, thickness, color);
+    draw_rectangle(x0, y1, outer_w, thickness, color);
+    if inner_h > 0. {
+        draw_rectangle(x0, y0 + thickness, thickness, inner_h, color);
+        draw_rectangle(x1, y0 + thickness, thickness, inner_h, color);
+    }
+}
+
 fn draw_segments(
     stadium: &Stadium,
     camera: &Camera,
@@ -750,7 +772,9 @@ impl MatchImages {
             }
         }
 
-        for _ in 0..2 {
+        // Texture uploads wait for a frame without a key press.
+        let uploads = if crate::latency::input_frame() { 0 } else { 2 };
+        for _ in 0..uploads {
             let Some(prepared) = self.prepared_players.pop_front() else {
                 break;
             };
@@ -960,8 +984,8 @@ fn draw_discs(
 ) {
     let z = camera.zoom as f32;
     let thick = if settings.opt_lines { z.max(1.0) } else { 2. * z };
-    let ball_mode = crate::content::ball_style::BallMode::load();
-    let ball_color = crate::content::ball_style::color();
+    let ball_style = crate::content::ball_style::style();
+    let (ball_mode, ball_color) = (ball_style.mode, ball_style.color);
     let screen = |p| camera.to_screen(p, width, height);
     for player in &game.players {
         let Some(d) = game.discs.get(player.disc) else {

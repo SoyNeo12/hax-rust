@@ -538,6 +538,7 @@ pub enum Action {
     ColorAngle(AccentTarget),
     BallMode(usize),
     PickBallColor,
+    BallColorPreset(usize),
     ProfilePanel(ProfilePanel),
     ConfirmOwnDelete,
     ResetOwnStats,
@@ -1049,6 +1050,7 @@ pub struct Shell {
 
     pub input_lag_ms: Option<f32>,
     input_lag_ready_at: Option<Instant>,
+    background_deferred: u8,
     pub(crate) input_changed_recently: bool,
     pub clock: f32,
     pub settings: SettingsState,
@@ -1286,6 +1288,7 @@ impl Shell {
             fps: 0.,
             input_lag_ms: None,
             input_lag_ready_at: None,
+            background_deferred: 0,
             input_changed_recently: false,
             clock: 0.0,
             settings: saved.settings.clone(),
@@ -2665,115 +2668,15 @@ impl Shell {
             }
         }
         self.sample_ball_motion();
+        self.poll_ball_color();
         self.poll_rooms();
         self.poll_join();
         self.poll_host();
-        self.poll_captcha();
-        if self.profiles.poll_room_tags() {
-            self.room_panel.get_mut().invalidate();
-        }
-        if let Some(player) = self.profiles.poll_player() {
-            if self.profile_detail.as_ref().is_some_and(|current| {
-                !current.uid.is_empty() && current.uid == player.uid
-                    || current.uid.is_empty()
-                        && player.uid.is_empty()
-                        && current.name == player.name
-            }) {
-                self.profile_detail = Some(player);
-            }
-        }
-        if let Some(mut snapshot) = self.profiles.poll() {
-            if let Some(stats) = snapshot
-                .own
-                .as_ref()
-                .and_then(|profile| profile.stats.as_ref())
-            {
-                self.stats = stats.clone();
-                    }
-            if !self.nickname.is_empty() {
-                let uid = profile_uid();
-                if crate::content::local_storage::get("pandaProfileDeleted").as_deref()
-                    != Some(&uid)
-                    && !snapshot.ranking.iter().any(|p| p.uid == uid)
-                {
-                    snapshot
-                        .ranking
-                        .push(crate::content::profiles::PandaProfile {
-                            uid,
-                            name: self.nickname.clone(),
-                            stats: Some(self.stats.clone()),
-                            ..Default::default()
-                        });
-                    snapshot.ranking.sort_by_key(|p| {
-                        std::cmp::Reverse(crate::content::profiles_client::rank_key(
-                            p.stats.as_ref(),
-                        ))
-                    });
-                }
-            }
-            self.profile_snapshot = snapshot;
-        }
-        self.profiles.ensure_notice_listener();
-        if let Some(text) = self.profiles.poll_notice() {
-            let already_showing = self.dialog == Dialog::Simple
-                && matches!(self.simple.primary, Some(Action::RestartApp));
-            if !already_showing {
-                let uid = profile_uid();
-                let _ = crate::content::profiles_client::clear_own_data(&uid);
-                self.stats = Default::default();
-                self.observations = Default::default();
-                        self.profile_color = settings_view::load_color(AccentTarget::Card);
-                self.name_tag = settings_view::load_color(AccentTarget::Name);
-                self.profile_snapshot.own = None;
-                self.profile_snapshot.ranking.clear();
-                self.profile_panel = ProfilePanel::Closed;
-                self.dialog = Dialog::Simple;
-                self.simple = SimpleDialogState {
-                    title: "Estadísticas restablecidas".into(),
-                    content: text,
-                    buttons: vec!["Ok".into()],
-                    affirmative: None,
-                    primary: Some(Action::RestartApp),
-                };
-            }
-        }
-        self.plugins.tick();
-        if self.replay.is_none() {
-            self.poll_plugin_events();
-        }
-        self.apply_plugin_actions();
-        if let Some(result) = self.profiles.poll_delete() {
-            if result.ok && crate::content::profiles_client::clear_own_data(&result.uid) {
-                self.stats = Default::default();
-                self.observations = Default::default();
-                        self.profile_color = settings_view::load_color(AccentTarget::Card);
-                self.name_tag = settings_view::load_color(AccentTarget::Name);
-                self.profile_snapshot.own = None;
-                self.profile_snapshot
-                    .ranking
-                    .retain(|p| p.uid != result.uid);
-                self.profile_panel = ProfilePanel::Closed;
-                self.dialog = Dialog::Simple;
-                self.simple = SimpleDialogState {
-                    title: "Perfil borrado".into(),
-                    content: "Las stats fueron borradas.".into(),
-                    buttons: vec!["Ok".into()],
-                    affirmative: None,
-                    primary: Some(Action::RestartApp),
-                };
-            } else {
-                self.toast(format!(
-                    "No se pudo eliminar: {}",
-                    result.error.unwrap_or_else(|| "error".into())
-                ));
-            }
-        }
-        if let Some(rpc) = &self.rpc {
-            rpc.set_room(
-                self.online && matches!(self.screen, Screen::Room | Screen::Game),
-                &self.room.name,
-                &self.room.link,
-            );
+        if self.defer_background() {
+            self.background_deferred = self.background_deferred.saturating_add(1);
+        } else {
+            self.background_deferred = 0;
+            self.poll_background();
         }
 
         self.music.poll(elapsed);
@@ -2905,6 +2808,125 @@ impl Shell {
         }
     }
 
+    /// Non-urgent polling (profiles, plugins, presence...) may wait a couple of frames
+    /// while a match frame is carrying a key press.
+    fn defer_background(&self) -> bool {
+        self.background_deferred < 2
+            && crate::latency::input_frame()
+            && matches!(self.screen, Screen::Game | Screen::Room)
+            && self.game.as_ref().is_some_and(|g| g.is_running())
+    }
+
+    fn poll_background(&mut self) {
+        self.poll_captcha();
+        if self.profiles.poll_room_tags() {
+            self.room_panel.get_mut().invalidate();
+        }
+        if let Some(player) = self.profiles.poll_player() {
+            if self.profile_detail.as_ref().is_some_and(|current| {
+                !current.uid.is_empty() && current.uid == player.uid
+                    || current.uid.is_empty()
+                        && player.uid.is_empty()
+                        && current.name == player.name
+            }) {
+                self.profile_detail = Some(player);
+            }
+        }
+        if let Some(mut snapshot) = self.profiles.poll() {
+            if let Some(stats) = snapshot
+                .own
+                .as_ref()
+                .and_then(|profile| profile.stats.as_ref())
+            {
+                self.stats = stats.clone();
+                    }
+            if !self.nickname.is_empty() {
+                let uid = profile_uid();
+                if crate::content::local_storage::get("pandaProfileDeleted").as_deref()
+                    != Some(&uid)
+                    && !snapshot.ranking.iter().any(|p| p.uid == uid)
+                {
+                    snapshot
+                        .ranking
+                        .push(crate::content::profiles::PandaProfile {
+                            uid,
+                            name: self.nickname.clone(),
+                            stats: Some(self.stats.clone()),
+                            ..Default::default()
+                        });
+                    snapshot.ranking.sort_by_key(|p| {
+                        std::cmp::Reverse(crate::content::profiles_client::rank_key(
+                            p.stats.as_ref(),
+                        ))
+                    });
+                }
+            }
+            self.profile_snapshot = snapshot;
+        }
+        self.profiles.ensure_notice_listener();
+        if let Some(text) = self.profiles.poll_notice() {
+            let already_showing = self.dialog == Dialog::Simple
+                && matches!(self.simple.primary, Some(Action::RestartApp));
+            if !already_showing {
+                let uid = profile_uid();
+                let _ = crate::content::profiles_client::clear_own_data(&uid);
+                self.stats = Default::default();
+                self.observations = Default::default();
+                        self.profile_color = settings_view::load_color(AccentTarget::Card);
+                self.name_tag = settings_view::load_color(AccentTarget::Name);
+                self.profile_snapshot.own = None;
+                self.profile_snapshot.ranking.clear();
+                self.profile_panel = ProfilePanel::Closed;
+                self.dialog = Dialog::Simple;
+                self.simple = SimpleDialogState {
+                    title: "Estadísticas restablecidas".into(),
+                    content: text,
+                    buttons: vec!["Ok".into()],
+                    affirmative: None,
+                    primary: Some(Action::RestartApp),
+                };
+            }
+        }
+        self.plugins.tick();
+        if self.replay.is_none() {
+            self.poll_plugin_events();
+        }
+        self.apply_plugin_actions();
+        if let Some(result) = self.profiles.poll_delete() {
+            if result.ok && crate::content::profiles_client::clear_own_data(&result.uid) {
+                self.stats = Default::default();
+                self.observations = Default::default();
+                        self.profile_color = settings_view::load_color(AccentTarget::Card);
+                self.name_tag = settings_view::load_color(AccentTarget::Name);
+                self.profile_snapshot.own = None;
+                self.profile_snapshot
+                    .ranking
+                    .retain(|p| p.uid != result.uid);
+                self.profile_panel = ProfilePanel::Closed;
+                self.dialog = Dialog::Simple;
+                self.simple = SimpleDialogState {
+                    title: "Perfil borrado".into(),
+                    content: "Las stats fueron borradas.".into(),
+                    buttons: vec!["Ok".into()],
+                    affirmative: None,
+                    primary: Some(Action::RestartApp),
+                };
+            } else {
+                self.toast(format!(
+                    "No se pudo eliminar: {}",
+                    result.error.unwrap_or_else(|| "error".into())
+                ));
+            }
+        }
+        if let Some(rpc) = &self.rpc {
+            rpc.set_room(
+                self.online && matches!(self.screen, Screen::Room | Screen::Game),
+                &self.room.name,
+                &self.room.link,
+            );
+        }
+    }
+
     fn note_render_frame(&mut self) {
         self.frame_count += 1;
         if self.fps_clock >= 0.5 {
@@ -2923,6 +2945,11 @@ impl Shell {
 
     pub fn draw(&mut self, ui: &Ui) {
         glass::begin_frame();
+        crate::latency::set_in_match(
+            matches!(self.screen, Screen::Game | Screen::Room)
+                && self.replay.is_none()
+                && self.game.as_ref().is_some_and(|g| g.is_running()),
+        );
         if ui.select_font(self.settings.font) {
             self.chat.invalidate_layout();
         }
@@ -5935,6 +5962,42 @@ impl Shell {
         }
     }
 
+    /// Native colour dialog when the system has one, otherwise the preset menu.
+    fn choose_ball_color(&mut self) {
+        use crate::content::ball_style;
+        if ball_style::native_picker_available() {
+            if !ball_style::request_pick() {
+                self.toast("Ya hay un selector de color abierto");
+            }
+            return;
+        }
+        let selected = ball_style::PRESETS
+            .iter()
+            .position(|(_, hex)| *hex == ball_style::color_hex())
+            .unwrap_or(0);
+        self.select = Some(SelectState {
+            options: ball_style::PRESETS
+                .iter()
+                .map(|(name, _)| (*name).to_string())
+                .collect(),
+            actions: (0..ball_style::PRESETS.len())
+                .map(Action::BallColorPreset)
+                .collect(),
+            selected,
+            scroll: 0,
+            rect: macroquad::prelude::Rect::new(self.mouse.0, self.mouse.1, 240., 30.),
+        });
+    }
+
+    fn poll_ball_color(&mut self) {
+        use crate::content::ball_style::{self, BallMode, PickOutcome};
+        if let Some(PickOutcome::Picked(hex)) = ball_style::poll_pick() {
+            ball_style::set_color(hex);
+            BallMode::Color.save();
+            self.toast("Color de la pelota actualizado");
+        }
+    }
+
     fn exit_to_directory(&mut self) {
         self.cancel_captcha();
         self.leave_online();
@@ -6812,14 +6875,17 @@ impl Shell {
                         ImageKind::Ball,
                         "No se pudo leer la imagen de la pelota",
                     );
+                } else if mode == BallMode::Color
+                    && crate::content::local_storage::get("pandaBallColor").is_none()
+                {
+                    // First time in colour mode: ask for the colour right away.
+                    self.choose_ball_color();
                 }
             }
-            Action::PickBallColor => {
-                use crate::content::ball_style;
-                let hex = ball_style::color_hex();
-                if let Some(value) = crate::platform::pick_color(&hex) {
-                    ball_style::set_color(value);
-                }
+            Action::PickBallColor => self.choose_ball_color(),
+            Action::BallColorPreset(index) => {
+                crate::content::ball_style::set_preset(index);
+                self.toast("Color de la pelota actualizado");
             }
             Action::OpenImageEditor(kind) => self.open_image_editor(kind),
             Action::ImageEditorPanStart => {

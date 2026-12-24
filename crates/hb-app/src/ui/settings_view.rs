@@ -2063,13 +2063,26 @@ fn settings_ball_row(c: &mut Canvas, x: f32, w: f32, cursor: &mut SettingsCursor
         let size = m.ctl * 0.72;
         c.ui.fill_round(right, cy - size / 2., size, size, 6., ball_style::color());
         c.ui.stroke_round(right, cy - size / 2., size, size, 6., 1., theme::get().accent(0.4));
-        c.hit(
-            right,
-            cy - size / 2.,
-            size,
-            size,
-            Action::PickBallColor,
-        );
+        // Native dialog when the OS has one; otherwise a menu of preset colours.
+        let action = if ball_style::native_picker_available() {
+            Action::PickBallColor
+        } else {
+            let current = ball_style::color_hex();
+            Action::OpenSelect {
+                options: ball_style::PRESETS
+                    .iter()
+                    .map(|(name, _)| (*name).to_string())
+                    .collect(),
+                actions: (0..ball_style::PRESETS.len())
+                    .map(Action::BallColorPreset)
+                    .collect(),
+                selected: ball_style::PRESETS
+                    .iter()
+                    .position(|(_, hex)| *hex == current)
+                    .unwrap_or(0),
+            }
+        };
+        c.hit(right, cy - size / 2., size, size, action);
     }
     c.ui.text_semibold(
         "Pelota",
