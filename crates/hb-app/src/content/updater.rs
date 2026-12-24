@@ -9,11 +9,15 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 const API: &str = "https://api.github.com/repos/SoyNeo12/hax-rust/releases/latest";
 const USER_AGENT: &str = "hax-rust-updater";
 const CHECK_RETRY: Duration = Duration::from_secs(60);
 const CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
 const READY_DELAY: Duration = Duration::from_millis(1200);
+const ERROR_DELAY: Duration = Duration::from_secs(6);
 const TEMP_DIR: &str = "hax-rust-update";
 
 pub const UPDATE_BUTTON_LABEL: &str = "Actualizar";
@@ -67,6 +71,7 @@ pub struct UpdaterState {
     pub error_bar: bool,
     pub applying: bool,
     close_at: Option<Instant>,
+    dismiss_at: Option<Instant>,
     check_rx: Option<Receiver<Result<Release, String>>>,
     retry_at: Option<Instant>,
     release: Option<Release>,
@@ -84,6 +89,7 @@ impl Default for UpdaterState {
             error_bar: false,
             applying: false,
             close_at: None,
+            dismiss_at: None,
             check_rx: None,
             retry_at: None,
             release: None,
@@ -141,6 +147,12 @@ impl UpdaterState {
         let now = Instant::now();
         self.poll_check(now);
         self.poll_progress(now);
+        if self.dismiss_at.is_some_and(|at| now >= at) {
+            self.dismiss_at = None;
+            self.visible = false;
+            self.applying = false;
+            self.progress = None;
+        }
         self.close_due(now)
     }
 
@@ -203,6 +215,9 @@ impl UpdaterState {
         if current.status == Status::Ready {
             self.close_at = Some(now + READY_DELAY);
         }
+        if current.status == Status::Error {
+            self.dismiss_at = Some(now + ERROR_DELAY);
+        }
     }
 
     fn close_due(&mut self, now: Instant) -> bool {
@@ -246,9 +261,27 @@ fn fetch_release() -> Result<Release, String> {
         .map_err(|error| format!("respuesta ilegible: {error}"))?;
     let release: GithubRelease =
         serde_json::from_str(&body).map_err(|error| format!("respuesta inválida: {error}"))?;
+    let asset = find_asset(&release.assets)
+        .ok_or_else(|| "la release no tiene un paquete compatible".to_string())?;
+    Ok(Release {
+        version: version::normalize(&release.tag_name),
+        url: asset.browser_download_url.clone(),
+        size: asset.size,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn find_asset(assets: &[GithubAsset]) -> Option<&GithubAsset> {
+    let suffix = linux::Package::current().asset_suffix();
+    assets
+        .iter()
+        .find(|asset| asset.name.to_ascii_lowercase().ends_with(suffix))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn find_asset(assets: &[GithubAsset]) -> Option<&GithubAsset> {
     let wanted = release_asset_name();
-    let asset = release
-        .assets
+    assets
         .iter()
         .find(|asset| {
             let name = asset.name.to_ascii_lowercase();
@@ -259,17 +292,10 @@ fn fetch_release() -> Result<Release, String> {
             }
         })
         .or_else(|| {
-            release
-                .assets
+            assets
                 .iter()
                 .find(|asset| asset.name.to_ascii_lowercase().ends_with(".zip"))
         })
-        .ok_or_else(|| "la release no tiene un paquete compatible".to_string())?;
-    Ok(Release {
-        version: version::normalize(&release.tag_name),
-        url: asset.browser_download_url.clone(),
-        size: asset.size,
-    })
 }
 
 fn app_exe_name() -> &'static str {
@@ -295,6 +321,13 @@ fn helper_name() -> &'static str {
 }
 
 fn install(release: &Release, progress: &Arc<Mutex<Progress>>) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let package = linux::Package::current();
+        if package != linux::Package::Zip {
+            return linux::install(package, release, progress);
+        }
+    }
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let install_dir = exe
         .parent()
