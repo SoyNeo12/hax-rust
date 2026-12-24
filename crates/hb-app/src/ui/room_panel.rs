@@ -1,5 +1,6 @@
 use super::{paint, screens::Canvas, theme, Action, Hit, HitButton, Shell, WheelArea};
 use hb_core::Team;
+use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation, PipelineParams};
 use macroquad::prelude::*;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -21,8 +22,73 @@ pub(super) const LIMITS: [&str; 15] = [
     "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
 ];
 
+const BLEND_VERTEX: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying mediump vec2 uv;
+varying lowp vec4 color;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1.0);
+    color = color0 / 255.0;
+    uv = texcoord;
+}
+"#;
+
+const BLEND_FRAGMENT: &str = r#"#version 100
+precision mediump float;
+varying mediump vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+void main() {
+    gl_FragColor = color * texture2D(Texture, uv);
+}
+"#;
+
+#[derive(Clone)]
+struct Blend {
+    paint: Material,
+    show: Material,
+}
+impl Blend {
+    fn new() -> Option<Self> {
+        let over = |source| {
+            BlendState::new(
+                Equation::Add,
+                source,
+                BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+            )
+        };
+        let material = |color| {
+            load_material(
+                ShaderSource::Glsl {
+                    vertex: BLEND_VERTEX,
+                    fragment: BLEND_FRAGMENT,
+                },
+                MaterialParams {
+                    pipeline_params: PipelineParams {
+                        color_blend: Some(over(color)),
+                        alpha_blend: Some(over(BlendFactor::One)),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .map_err(|error| eprintln!("PandaRust: shader del panel de sala: {error}"))
+            .ok()
+        };
+        Some(Self {
+            paint: material(BlendFactor::Value(BlendValue::SourceAlpha))?,
+            show: material(BlendFactor::One)?,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct RoomPanel {
+    blend: Option<Option<Blend>>,
     surface: Option<RenderTarget>,
     size: (u32, u32),
     key: Option<u64>,
@@ -116,7 +182,11 @@ pub(super) fn draw(s: &Shell, c: &mut Canvas) {
         (r.h * scale).round().max(1.) as u32,
     );
     let mouse = vec2(c.mouse.0 - r.x, c.mouse.1 - r.y);
-    let key = stamp(s, r, cache.first);
+    let blend = cache.blend.get_or_insert_with(Blend::new).clone();
+    let frosted = blend.is_some() && super::glass::available();
+    let mut hasher = DefaultHasher::new();
+    (stamp(s, r, cache.first), super::glass::enabled(), frosted).hash(&mut hasher);
+    let key = hasher.finish();
     if cache.size != size {
         let surface = render_target(size.0, size.1);
         surface.texture.set_filter(FilterMode::Linear);
@@ -134,6 +204,10 @@ pub(super) fn draw(s: &Shell, c: &mut Canvas) {
         });
         clear_background(BLANK);
         cache.hits.clear();
+        super::glass::set_offscreen(true);
+        if let Some(blend) = &blend {
+            gl_use_material(&blend.paint);
+        }
         let first = cache.first;
         paint_sheet(
             s,
@@ -146,21 +220,35 @@ pub(super) fn draw(s: &Shell, c: &mut Canvas) {
             r.w,
             r.h,
             first,
+            frosted,
         );
+        gl_use_default_material();
+        super::glass::set_offscreen(false);
         pop_camera_state();
         cache.key = Some(key);
         cache.hovered = cache.hover(mouse);
     }
+    if frosted {
+        super::glass::draw(r.x, r.y, r.w, r.h, 18., theme::get().PANEL_A);
+    }
+    let tint = match &blend {
+        Some(blend) => {
+            gl_use_material(&blend.show);
+            Color::new(reveal, reveal, reveal, reveal)
+        }
+        None => Color::new(1., 1., 1., reveal),
+    };
     draw_texture_ex(
         &cache.surface.as_ref().unwrap().texture,
         r.x,
         r.y,
-        Color::new(1., 1., 1., reveal),
+        tint,
         DrawTextureParams {
             dest_size: Some(vec2(r.w, r.h)),
             ..Default::default()
         },
     );
+    gl_use_default_material();
     c.hits.extend(cache.hits.iter().cloned().map(|mut hit| {
         hit.rect.x += r.x;
         hit.rect.y += r.y;
@@ -252,7 +340,14 @@ fn button(c: &mut Canvas, r: Rect, text: &str, ink: Color, style: Button, action
 fn side_tool_action(match_started: bool, action: Action) -> Option<Action> {
     (!match_started).then_some(action)
 }
-fn paint_sheet(s: &Shell, c: &mut Canvas, w: f32, h: f32, first: [usize; 3]) {
+fn paint_sheet(
+    s: &Shell,
+    c: &mut Canvas,
+    w: f32,
+    h: f32,
+    first: [usize; 3],
+    frosted: bool,
+) {
     let p = theme::get();
     let compact = h < 350.;
     let pad = if w < 430. || compact {
@@ -261,7 +356,9 @@ fn paint_sheet(s: &Shell, c: &mut Canvas, w: f32, h: f32, first: [usize; 3]) {
         [12., 16., 24.][s.settings.density.min(2)]
     };
     let inner = w - 2. * pad;
-    c.ui.fill_linear_grad_round(0., 0., w, h, 18., 165., p.PANEL_A, p.PANEL_B);
+    if !frosted {
+        c.ui.fill_linear_grad_round(0., 0., w, h, 18., 165., p.PANEL_A, p.PANEL_B);
+    }
     c.ui.stroke_round(0.5, 0.5, w - 1., h - 1., 18., 1., p.accent(0.28));
     c.hit_blocker(0., 0., w, h);
     let admin = s.room.admin && s.replay.is_none();

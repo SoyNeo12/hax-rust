@@ -73,7 +73,7 @@ pub(crate) fn effective_limit(
 }
 
 fn before_poll() {
-    unsafe { raw_gl::glFlush() };
+    unsafe { raw_gl::glFinish() };
     PRESENTED_AT.set(Some(Instant::now()));
 
     let period = Duration::from_nanos(PERIOD_NS.load(Ordering::Relaxed));

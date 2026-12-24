@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static SUPPRESSED: AtomicBool = AtomicBool::new(false);
+static OFFSCREEN: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU64 = AtomicU64::new(1);
 static CAPTURED_FRAME: AtomicU64 = AtomicU64::new(0);
 
@@ -269,6 +270,10 @@ pub(crate) fn suppress(on: bool) {
     SUPPRESSED.store(on, Ordering::Relaxed);
 }
 
+pub(crate) fn set_offscreen(on: bool) {
+    OFFSCREEN.store(on, Ordering::Relaxed);
+}
+
 pub(crate) fn begin_frame() {
     FRAME.fetch_add(1, Ordering::Relaxed);
 }
@@ -408,7 +413,10 @@ fn capture_interval() -> Duration {
 }
 
 pub(crate) fn available() -> bool {
-    if !enabled() || super::paint::layout_width() != screen_width() {
+    if !enabled()
+        || OFFSCREEN.load(Ordering::Relaxed)
+        || super::paint::layout_width() != screen_width()
+    {
         return false;
     }
     let (phys_w, phys_h) = miniquad::window::screen_size();
