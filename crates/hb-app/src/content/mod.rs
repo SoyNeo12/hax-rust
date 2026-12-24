@@ -3,6 +3,7 @@
 mod discord_ipc;
 pub(crate) mod media_runtime;
 pub mod auth;
+pub mod bootstrap;
 pub mod field_bg;
 pub mod field_presets;
 pub mod field_texture;

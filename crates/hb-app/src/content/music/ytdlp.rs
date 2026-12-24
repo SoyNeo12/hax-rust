@@ -48,7 +48,7 @@ fn release_asset_name() -> Option<&'static str> {
 }
 
 fn managed_path() -> PathBuf {
-    tools_dir().join(bin_name())
+    crate::content::bootstrap::ytdlp_path()
 }
 
 fn path_binary() -> Option<PathBuf> {
@@ -145,11 +145,17 @@ fn should_update() -> bool {
 }
 
 pub fn ensure_ytdlp(cancel: &AtomicBool) -> Result<PathBuf, String> {
-
-    match ensure_managed(cancel) {
-        Ok(p) => Ok(p),
-        Err(e) => path_binary().ok_or(e),
+    if crate::content::bootstrap::ytdlp_ready() {
+        spawn_background_update();
+        return Ok(managed_path());
     }
+    if let Some(path) = path_binary() {
+        return Ok(path);
+    }
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("cancelado".into());
+    }
+    Err("yt-dlp no está instalado. Reiniciá PandaRust para instalar los componentes necesarios.".into())
 }
 
 pub fn spawn_background_update() {
@@ -157,27 +163,19 @@ pub fn spawn_background_update() {
     ONCE.get_or_init(|| {
         std::thread::spawn(|| {
             let dest = managed_path();
-            let missing = !dest.is_file();
-            if !missing && !should_update() {
+            if !dest.is_file() || !should_update() {
                 return;
             }
             let _guard = match download_lock().lock() { Ok(g) => g, Err(_) => return };
-
-            if dest.is_file() && !should_update() { return; }
+            if !dest.is_file() || !should_update() {
+                return;
+            }
             let Ok(url) = latest_release_url() else { return };
-            super::http::audio_debug_pub(|| {
-                if missing {
-                    "yt-dlp: descarga inicial en segundo plano".to_string()
-                } else {
-                    "yt-dlp: actualización en segundo plano".to_string()
-                }
-            });
+            super::http::audio_debug_pub(|| "yt-dlp: actualización en segundo plano".to_string());
             match download_to(&url, &dest) {
-                Ok(()) => super::http::audio_debug_pub(|| {
-                    "yt-dlp: listo en segundo plano".to_string()
-                }),
+                Ok(()) => super::http::audio_debug_pub(|| "yt-dlp: listo en segundo plano".to_string()),
                 Err(e) => super::http::audio_debug_pub(|| {
-                    format!("yt-dlp: descarga en segundo plano falló: {e}")
+                    format!("yt-dlp: actualización en segundo plano falló: {e}")
                 }),
             }
         });

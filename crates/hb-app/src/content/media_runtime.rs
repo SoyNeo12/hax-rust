@@ -6,6 +6,7 @@ pub(crate) fn init() -> Result<(), String> {
         .get_or_init(|| {
             #[cfg(all(windows, target_env = "gnu", target_arch = "x86_64"))]
             preload()?;
+            ffmpeg_next::util::log::set_level(ffmpeg_next::util::log::Level::Error);
             ffmpeg_next::init().map_err(|e| e.to_string())
         })
         .clone();
@@ -37,10 +38,15 @@ fn preload() -> Result<(), String> {
         .ok()
         .and_then(|p| p.parent().map(PathBuf::from));
     let sdk = std::env::var_os("FFMPEG_DIR").map(|p| PathBuf::from(p).join("bin"));
+    let managed = Some(crate::content::bootstrap::ffmpeg_bin_dir());
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let root = exe.into_iter().chain(sdk).chain(std::env::split_paths(&path))
+    let root = exe
+        .into_iter()
+        .chain(sdk)
+        .chain(managed)
+        .chain(std::env::split_paths(&path))
         .find(|p| p.is_absolute() && LIBS.iter().all(|dll| p.join(dll).is_file()))
-        .ok_or("La conversión de audio y la exportación necesitan las DLL Win64 shared de FFmpeg 6.1 junto a Panda o en FFMPEG_DIR/bin. El juego no las necesita.")?;
+        .ok_or("La conversión de audio y la exportación necesitan FFmpeg 6.1. Abrí PandaRust para instalarlo automáticamente o colocá las DLL shared junto a Panda.")?;
 
     let mut loaded = Vec::new();
     for dll in LIBS {

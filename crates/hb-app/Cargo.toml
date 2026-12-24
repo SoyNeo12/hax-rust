@@ -31,6 +31,9 @@ rquickjs = { version = "0.14", features = ["array-buffer", "properties", "classe
 maudio = { version = "0.1", features = ["vorbis"] }
 ffmpeg-next = { version = "9.1", default-features = false, features = ["format", "software-resampling"] }
 
+[target.'cfg(not(windows))'.dependencies]
+flate2 = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"
 windows = { version = "0.62", features = [

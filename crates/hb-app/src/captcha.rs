@@ -1,6 +1,7 @@
 use std::sync::mpsc::Sender;
 
 #[derive(Clone, Debug)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub enum Challenge {
     Recaptcha(String),
     Turnstile(String),
@@ -8,6 +9,7 @@ pub enum Challenge {
 }
 
 impl Challenge {
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     fn sitekey(&self) -> &str {
         match self {
             Self::Recaptcha(key) | Self::Turnstile(key) => key,

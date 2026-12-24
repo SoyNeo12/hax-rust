@@ -73,8 +73,7 @@ pub(crate) fn effective_limit(
 }
 
 fn before_poll() {
-    // Keeps the driver from queueing frames ahead (the main source of lag when GPU bound).
-    unsafe { raw_gl::glFinish() };
+    unsafe { raw_gl::glFlush() };
     PRESENTED_AT.set(Some(Instant::now()));
 
     let period = Duration::from_nanos(PERIOD_NS.load(Ordering::Relaxed));

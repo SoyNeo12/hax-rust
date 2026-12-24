@@ -63,7 +63,6 @@ pub fn run(
 
     crate::content::music::media_file::clear_session_cache();
 
-    crate::content::music::prefetch_ytdlp();
     process_memory::set_enabled(profile_memory);
     if profile_memory {
         println!("Perfil de memoria activo: muestras del proceso y estado de música cada 5 s; no altera el límite de FPS ni envía datos.");
@@ -72,16 +71,6 @@ pub fn run(
 
     crate::content::local_storage::sanitize_obsolete_keys();
     crate::captcha::cleanup_legacy_profiles();
-    let _ = crate::content::auth::ensure();
-
-    let _worker_url = crate::content::worker::start();
-    let mut shell = Shell::new(None);
-    shell.publish_profile_field(None);
-    if profile_memory {
-        process_memory::sample("shell_created");
-    }
-    shell.start_rpc();
-    shell.updater.start_check();
     let conf = client_window();
     let samples = conf.miniquad_conf.sample_count;
     let mut profile = profile_rooms.then(live_profile::LiveProfile::default);
@@ -93,6 +82,40 @@ pub fn run(
         if profile_memory {
             process_memory::sample("ui_loaded");
         }
+        if let Some(mut bootstrap) = crate::content::bootstrap::Bootstrap::start() {
+            loop {
+                bootstrap.poll();
+                clear_background(Color::new(0x11 as f32 / 255.0, 0x11 as f32 / 255.0, 0x1b as f32 / 255.0, 1.0));
+                let mut hits = Vec::new();
+                let mouse = mouse_position();
+                let mut canvas = crate::ui::screens::Canvas { ui: &ui, hits: &mut hits, mouse, now: macroquad::time::get_time() as f32 };
+                let layout = crate::ui::bootstrap_view::draw(&bootstrap, &mut canvas);
+                if is_mouse_button_pressed(MouseButton::Left) {
+                    if let Some(rect) = layout.retry {
+                        if mouse.0 >= rect.x && mouse.0 <= rect.x + rect.w && mouse.1 >= rect.y && mouse.1 <= rect.y + rect.h && bootstrap.failed() {
+                            bootstrap.retry();
+                        }
+                    }
+                }
+                if bootstrap.done() {
+                    next_frame().await;
+                    break;
+                }
+                next_frame().await;
+            }
+        }
+
+        crate::content::music::prefetch_ytdlp();
+        let _ = crate::content::auth::ensure();
+
+        let _worker_url = crate::content::worker::start();
+        let mut shell = Shell::new(None);
+        shell.publish_profile_field(None);
+        if profile_memory {
+            process_memory::sample("shell_created");
+        }
+        shell.start_rpc();
+        shell.updater.start_check();
         let mut last_memory_sample = Instant::now();
         let mut last_click: Option<(f64, (f32, f32))> = None;
         use macroquad::input::utils::{register_input_subscriber, repeat_all_miniquad_input};

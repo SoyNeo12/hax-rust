@@ -75,13 +75,6 @@ pub struct MatchView {
     walls: walls::Walls,
 }
 impl MatchView {
-    pub(crate) fn resident_player_photos(&self) -> usize {
-        self.images
-            .players
-            .values()
-            .filter(|player| player.texture.is_some())
-            .count()
-    }
     pub fn draw(
         &mut self,
         ui: &Ui,

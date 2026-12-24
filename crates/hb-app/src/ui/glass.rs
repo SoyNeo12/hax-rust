@@ -389,10 +389,9 @@ pub(crate) fn draw(x: f32, y: f32, w: f32, h: f32, radius: f32, tint: Color) -> 
         return false;
     }
     let frame = FRAME.load(Ordering::Relaxed);
-    // Large panels sit on top of earlier ones, so they need a fresh backdrop.
     let large = w >= 300.0 && h >= 200.0;
     RES.with_borrow_mut(|res| {
-        if large || CAPTURED_FRAME.load(Ordering::Relaxed) != frame {
+        if CAPTURED_FRAME.load(Ordering::Relaxed) != frame {
             capture(res);
             CAPTURED_FRAME.store(frame, Ordering::Relaxed);
         }

@@ -25,11 +25,12 @@ mod room_browser;
 
 mod room_panel;
 
-mod screens;
+pub(crate) mod screens;
 
 mod settings_view;
 mod text_edit;
 mod updater_view;
+pub(crate) mod bootstrap_view;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -2779,8 +2780,7 @@ impl Shell {
             self.fps = 0.;
             self.frame_count = 0;
             self.fps_clock = 0.;
-        } else if self.dialog != Dialog::Settings {
-
+        } else {
             self.fps_clock += elapsed as f32;
         }
 
@@ -6202,28 +6202,38 @@ impl Shell {
             }
             Action::HeaderGo => {
                 let link = self.header_link.trim().to_string();
-                let code = link
+                let parsed = link
                     .strip_prefix("https://www.haxball.com/play?c=")
                     .and_then(|rest| {
                         let bytes = rest.as_bytes();
-                        if bytes.len() >= 11
-                            && bytes[..11].iter().all(|b| b.is_ascii())
-                            && (bytes.len() == 11 || &bytes[11..] == b"&p=1")
-                        {
-                            Some(rest[..11].to_string())
+                        if bytes.len() < 11 || !bytes[..11].iter().all(|b| b.is_ascii()) {
+                            return None;
+                        }
+                        let tail = &bytes[11..];
+                        if tail.is_empty() {
+                            Some((rest[..11].to_string(), false))
+                        } else if tail == b"&p=1" {
+                            Some((rest[..11].to_string(), true))
                         } else {
                             None
                         }
                     });
                 self.header_link.clear();
-                match code {
-                    Some(code) => {
+                match parsed {
+                    Some((code, protected)) => {
                         self.header_enter_until = Some(self.clock + 1.0);
-                        self.live.status = JoinStatus::Idle;
-                        self.start_join_id(code, "");
-                        self.screen = Screen::Connecting;
-                        self.connecting_log.clear();
-                        self.connecting_log.push("Conectando...".into());
+                        if protected {
+                            self.room_password.clear();
+                            self.pending_join_code = Some(code);
+                            self.screen = Screen::RoomPassword;
+                            self.focus = Focus::RoomPassword;
+                        } else {
+                            self.live.status = JoinStatus::Idle;
+                            self.start_join_id(code, "");
+                            self.screen = Screen::Connecting;
+                            self.connecting_log.clear();
+                            self.connecting_log.push("Conectando...".into());
+                        }
                     }
                     None => {
                         self.header_link_error = Some(self.clock + 1.3);
