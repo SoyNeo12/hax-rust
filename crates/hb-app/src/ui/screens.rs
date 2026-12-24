@@ -334,7 +334,7 @@ pub(super) fn surface_angle(
         14.0,
         Color::new(0.0, 0.0, 0.0, 0.32),
     );
-    if super::glass::level() > 0 {
+    if super::glass::enabled() {
         c.ui.glass_round(
             x,
             y,
@@ -746,10 +746,10 @@ pub fn header(shell: &Shell, c: &mut Canvas) {
     c.ui.line(toggle + 16., 22. + dy, toggle + 22., 27. + dy, 1.6, ink);
     c.hit(toggle, 9., 32., 32., Action::ToggleHeader);
     if hover {
-        c.tooltip("Comunidad de Discord", dx + 16., 40.);
+        c.tooltip("Server de Discord", dx + 16., 40.);
     }
     if over {
-        c.tooltip("Ocultar cabecera", toggle + 16., 40.);
+        c.tooltip("Ocultar header", toggle + 16., 40.);
     }
 }
 
@@ -2815,4 +2815,3 @@ pub(super) fn draw_notice(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32, lines:
     );
     c.hit(icon_x, icon_y, 15.0, 15.0, Action::CloseNotice);
 }
-

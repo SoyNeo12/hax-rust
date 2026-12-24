@@ -46,8 +46,6 @@ fn main() {
             (Some(path), None) => app::bench_replay(std::path::Path::new(&path)),
             _ => Err("Uso: panda-hb --bench-replay <partido.hbr2>".into()),
         }
-    } else if command.as_ref().is_some_and(|a| a == "--bench-memory") {
-        ui::memory_bench::run()
     } else {
         app::run(
             command.as_ref().is_some_and(|a| a == "--profile-room"),

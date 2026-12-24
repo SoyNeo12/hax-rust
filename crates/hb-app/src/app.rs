@@ -52,7 +52,6 @@ fn remaining_frame_time(fps: u32, elapsed: Duration) -> Duration {
 }
 
 fn effective_frame_limit(configured: u32, _music_visible: bool, _active_match: bool) -> u32 {
-
     configured
 }
 
@@ -79,6 +78,9 @@ pub(crate) async fn present_frame(
         }
     }
     next_frame().await;
+    if low_latency {
+        unsafe { macroquad::miniquad::graphics::raw_gl::glFinish() };
+    }
     Instant::now()
 }
 
@@ -474,4 +476,3 @@ fn handle_input(shell: &mut Shell, ui: &crate::ui::paint::Ui) {
         }
     }
 }
-

@@ -67,7 +67,6 @@ pub struct MatchView {
     center: Vec2,
     roll: BallRoll,
     surface: Option<RenderTarget>,
-    surface_nearest: bool,
     circles: Option<Circles>,
     images: MatchImages,
     pitch_image: pitch_image::PitchImage,
@@ -131,17 +130,12 @@ impl MatchView {
             if !current {
                 self.surface = Some(render_target(rw, rh));
             }
-            if !current || self.surface_nearest != settings.opt_lines {
-                self.surface_nearest = settings.opt_lines;
+            if !current {
                 self.surface
                     .as_ref()
                     .unwrap()
                     .texture
-                    .set_filter(if self.surface_nearest {
-                        FilterMode::Nearest
-                    } else {
-                        FilterMode::Linear
-                    });
+                    .set_filter(FilterMode::Linear);
             }
         } else {
             self.surface = None;
@@ -458,7 +452,7 @@ fn draw_background(
     }
     let grass = bg.kind == BackgroundKind::Grass;
     let col = rgb(if grass { 0xc7e6bd } else { 0xe9cc6e });
-    let pen = z * if settings.opt_lines { 1. } else { 3. };
+    let pen = if settings.opt_lines { (z * 1.5).max(1.5) } else { z * 3. };
 
     if settings.opt_lines && corner == 0. {
         draw_rectangle_lines(
@@ -520,7 +514,12 @@ fn draw_segments(
     settings: &SettingsState,
     nets: &nets::Nets,
 ) {
-    let pen = camera.zoom as f32 * if settings.opt_lines { 1. } else { 3. };
+    let zoom = camera.zoom as f32;
+    let pen = if settings.opt_lines {
+        (zoom * 1.5).max(1.5)
+    } else {
+        zoom * 3.
+    };
 
     let padding = pen * 0.5 + 1.0;
     for (i, s) in stadium.segments.iter().enumerate() {
@@ -1138,4 +1137,3 @@ fn draw_discs(
         circles.outline(cx, cy, r, thick, BLACK);
     }
 }
-

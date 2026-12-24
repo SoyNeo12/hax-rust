@@ -39,13 +39,30 @@ pub(super) fn straight_edges(
 #[derive(Default)]
 pub(super) struct Walls {
     map: Weak<Stadium>,
-    style: (bool, bool, usize),
+    style: (bool, bool, usize, u64),
     batches: Vec<Mesh>,
     immediate: bool,
 }
 impl Walls {
-    fn prepare(&mut self, map: &Arc<Stadium>, settings: &SettingsState, nets: &Nets) {
-        let style = (settings.opt_lines, settings.opt_straight, settings.goal_net);
+    fn prepare(
+        &mut self,
+        map: &Arc<Stadium>,
+        settings: &SettingsState,
+        nets: &Nets,
+        zoom: f64,
+    ) {
+        let half = if settings.opt_lines {
+            (0.75 / zoom.max(0.05)).max(0.75)
+        } else {
+            1.5
+        };
+        let half = (half * 4.0).ceil() / 4.0;
+        let style = (
+            settings.opt_lines,
+            settings.opt_straight,
+            settings.goal_net,
+            half.to_bits(),
+        );
         let key = Arc::downgrade(map);
         if Weak::ptr_eq(&key, &self.map) && style == self.style {
             return;
@@ -71,7 +88,6 @@ impl Walls {
         if self.immediate {
             return;
         }
-        let half = if style.0 { 0.5 } else { 1.5 };
         for (i, s) in map.segments.iter().enumerate() {
             if !visible(i, s) {
                 continue;
@@ -121,7 +137,7 @@ impl Walls {
         settings: &SettingsState,
         nets: &Nets,
     ) {
-        self.prepare(map, settings, nets);
+        self.prepare(map, settings, nets, cam.zoom as f64);
         if self.immediate {
             super::draw_segments(map, cam, w, h, settings, nets);
             return;
@@ -144,4 +160,3 @@ impl Walls {
         }
     }
 }
-

@@ -116,7 +116,6 @@ const FONTS: &[&str] = &[
     "trebuchet",
     "calibri",
     "roboto",
-    "system",
     "georgia",
     "times",
     "palatino",
@@ -235,8 +234,7 @@ pub fn load() -> PersistentState {
     s.opt_straight = get_bool("panda-opt-straight", s.opt_straight);
     s.camera_smooth = get_usize("pandaCameraSmooth", s.camera_smooth).min(3);
     s.low_latency = get_bool("pandaLowLatency", s.low_latency);
-    s.ui_motion = get_bool("pandaUiMotion", s.ui_motion);
-    s.glass = get_usize("pandaGlass", s.glass).min(3);
+    s.glass = storage::get("pandaGlass").map(|v| v != "0").unwrap_or(s.glass);
     s.density = option("pandaDensity", DENSITIES, s.density);
     s.game_res = option("pandaGameRes", RASTERS, s.game_res);
     s.font = option("pandaFont", FONTS, s.font);
@@ -296,8 +294,8 @@ pub fn save(state: &PersistentState) {
         set_bool(edit, "panda-opt-straight", s.opt_straight);
         edit.set("pandaCameraSmooth", s.camera_smooth.to_string());
         set_bool(edit, "pandaLowLatency", s.low_latency);
-        set_bool(edit, "pandaUiMotion", s.ui_motion);
-        edit.set("pandaGlass", s.glass.to_string());
+        edit.remove("pandaUiMotion");
+        set_bool(edit, "pandaGlass", s.glass);
         save_option(edit, "pandaDensity", DENSITIES, s.density);
         save_option(edit, "pandaGameRes", RASTERS, s.game_res);
         save_option(edit, "pandaFont", FONTS, s.font);
@@ -341,4 +339,3 @@ pub fn uid() -> String {
     });
     uid
 }
-

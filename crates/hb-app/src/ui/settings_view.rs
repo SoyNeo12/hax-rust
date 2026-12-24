@@ -72,7 +72,7 @@ const SETTINGS_GAME_RES: [&str; 10] = [
     "21:9 (2560 × 1080)",
     "3:1 / 12:4 (2880 × 960)",
 ];
-const SETTINGS_FONTS: [&str; 22] = [
+const SETTINGS_FONTS: [&str; 21] = [
     "Predeterminada (Open Sans)",
     "Segoe UI",
     "Arial",
@@ -81,7 +81,6 @@ const SETTINGS_FONTS: [&str; 22] = [
     "Trebuchet MS",
     "Calibri",
     "Roboto",
-    "Fuente del sistema",
     "Georgia",
     "Times New Roman",
     "Palatino",
@@ -121,7 +120,6 @@ pub(super) fn setting_options(setting: super::Setting) -> Vec<String> {
                 .collect();
         }
         super::Setting::CameraSmooth => &["Instantáneo", "Suave", "Normal", "Cinemático"],
-        super::Setting::Glass => &["Desactivado", "Suave", "Equilibrado", "Intenso"],
         _ => &[],
     };
     values.iter().map(|value| (*value).to_string()).collect()
@@ -800,7 +798,7 @@ pub fn settings_dialog(shell: &Shell, c: &mut Canvas) {
     let radius = 20.0;
     let p = theme::get();
     c.ui.soft_shadow(x, y + 6., w, h, radius, 54., 22., Color::new(0., 0., 0., 0.52));
-    if super::glass::level() > 0 {
+    if super::glass::enabled() {
         c.ui.glass_round(
             x,
             y,
@@ -1129,27 +1127,6 @@ fn settings_video_tab(shell: &Shell, c: &mut Canvas, x: f32, w: f32, cursor: &mu
         "Entrega los cambios de teclado sin esperar al límite de FPS.",
         s.low_latency,
         Action::ToggleSetting(super::Setting::LowLatency),
-    );
-    settings_toggle_hint(
-        c,
-        x,
-        w,
-        cursor,
-        "Animaciones suaves",
-        "Desactivá las transiciones de la interfaz para ir más directo.",
-        s.ui_motion,
-        Action::ToggleSetting(super::Setting::UiMotion),
-    );
-    settings_option_hint(
-        c,
-        x,
-        w,
-        cursor,
-        "Glassmorphism",
-        Some("Desenfoque del fondo detrás de paneles y diálogos (requiere GPU)."),
-        ["Desactivado", "Suave", "Equilibrado", "Intenso"][s.glass.min(3)],
-        super::Setting::Glass,
-        true,
     );
     settings_group(c, x, w, cursor, "CANCHA");
     settings_option(
@@ -2783,4 +2760,3 @@ pub(super) fn draw_select_popup(c: &mut Canvas, select: &super::SelectState) {
         c.hit(x, ry, menu_w, row_h, Action::SelectOption(index));
     }
 }
-

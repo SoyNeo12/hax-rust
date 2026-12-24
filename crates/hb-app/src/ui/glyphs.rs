@@ -147,6 +147,9 @@ impl Font {
     pub(super) fn measure(&self, text: &str, size: u16) -> TextDimensions {
         self.run(text, size, None)
     }
+    pub(super) fn has(&self, c: char) -> bool {
+        self.0.font.lookup_glyph_index(c) != 0
+    }
     pub(super) fn cache_id(&self) -> usize {
         Rc::as_ptr(&self.0) as usize
     }
@@ -205,4 +208,3 @@ impl Font {
         }
     }
 }
-

@@ -246,6 +246,8 @@ pub struct Ui {
 
     symbols: OnceCell<Font>,
 
+    fallbacks: super::font_family::Fallbacks,
+
     color_emoji: SpritePages,
 
     flag_emoji: SpritePages,
@@ -373,7 +375,7 @@ impl Ui {
         let flags = Texture2D::from_file_with_format(FLAGS_PNG, Some(ImageFormat::Png));
         flags.set_filter(FilterMode::Nearest);
         Self {
-            selected_font: Default::default(),
+            selected_font: std::cell::Cell::new(usize::MAX),
             family: Default::default(),
             regular,
             semibold,
@@ -382,6 +384,7 @@ impl Ui {
             code_font: OnceCell::new(),
             emoji: OnceCell::new(),
             symbols: OnceCell::new(),
+            fallbacks: Default::default(),
             color_emoji: SpritePages::new(EMOJI_PAGES),
             flag_emoji: SpritePages::new(FLAG_PAGES),
             settings_icons,
@@ -435,6 +438,13 @@ impl Ui {
         })
     }
 
+    fn fallback_font(&self, c: char) -> Option<&Font> {
+        [&self.regular, self.symbol_font(), self.emoji_font()]
+            .into_iter()
+            .find(|font| font.has(c))
+            .or_else(|| self.fallbacks.find(c))
+    }
+
     pub(super) fn select_font(&self, index: usize) -> bool {
         if self.selected_font.replace(index) == index {
             return false;
@@ -444,10 +454,8 @@ impl Ui {
         true
     }
     fn with_font<T>(&self, weight: u16, f: impl FnOnce(&Font) -> T) -> T {
-        if self.selected_font.get() != 0 {
-            if let Some((regular, bold)) = &*self.family.borrow() {
-                return f(if weight >= 600 { bold } else { regular });
-            }
+        if let Some((regular, bold)) = &*self.family.borrow() {
+            return f(if weight >= 600 { bold } else { regular });
         }
         f(match weight {
             700 => &self.bold,
@@ -517,13 +525,16 @@ impl Ui {
                 start = chars.peek().map_or(text.len(), |&(i, _)| i);
                 face = base;
             } else {
-                let next = if is_symbol(ch) {
+                let mut next = if is_symbol(ch) {
                     self.symbol_font()
                 } else if is_emoji(ch) {
                     self.emoji_font()
                 } else {
                     base
                 };
+                if !ch.is_whitespace() && !ch.is_control() && !next.has(ch) {
+                    next = self.fallback_font(ch).unwrap_or(next);
+                }
                 if !std::ptr::eq(next, face) {
                     if start < pos {
                         visit(Run::Text(&text[start..pos], face));
@@ -922,7 +933,7 @@ impl Ui {
 
     pub fn header_gradient(&self, height: f32) {
         let p = super::theme::get();
-        if super::glass::level() > 0 {
+        if super::glass::enabled() {
             self.glass_round(
                 0.0,
                 0.0,
@@ -1074,6 +1085,10 @@ impl Ui {
             self.fill_linear_grad(x, y, w, h, angle_deg, start, end);
             return;
         }
+        if self.frost_surface(x, y, w, h, r, start) {
+            return;
+        }
+        let (start, end) = (Self::frost_color(w, h, start), Self::frost_color(w, h, end));
         let (dx, dy, half) = gradient_axis(w, h, angle_deg);
         let points = rounded_outline(x, y, w, h, [r; 4]);
         let mut mesh = self.shape_mesh();
@@ -1107,6 +1122,8 @@ impl Ui {
             mesh.indices.extend_from_slice(&[0, a, b]);
         }
         draw_mesh(&mesh);
+        drop(mesh);
+        self.glass_rim(x, y, w, h, r);
     }
 
     pub fn fill_vgrad_round(
@@ -1141,6 +1158,10 @@ impl Ui {
             self.fill_vgrad(x, y, w, h, top, bottom);
             return;
         }
+        if self.frost_surface(x, y, w, h, r[0], top) {
+            return;
+        }
+        let (top, bottom) = (Self::frost_color(w, h, top), Self::frost_color(w, h, bottom));
         let points = rounded_outline(x, y, w, h, r);
         let mut mesh = self.shape_mesh();
         let center_y = y + h / 2.0;
@@ -1169,6 +1190,8 @@ impl Ui {
             mesh.indices.extend_from_slice(&[0, a, b]);
         }
         draw_mesh(&mesh);
+        drop(mesh);
+        self.glass_rim(x, y, w, h, r[0]);
     }
 
     pub fn flag(&self, code: &str, x: f32, y: f32) {
@@ -1230,12 +1253,43 @@ impl Ui {
         tint: Color,
         border: Color,
     ) {
-        if super::glass::cards_enabled() {
-            self.glass_round(x, y, w, h, radius, tint, border);
-        } else {
-            self.fill_round(x, y, w, h, radius, tint);
-            self.stroke_round(x, y, w, h, radius, 1.0, border);
+        self.fill_round(x, y, w, h, radius, tint);
+        self.stroke_round(x, y, w, h, radius, 1.0, border);
+    }
+
+    fn frosts(w: f32, h: f32) -> bool {
+        super::glass::enabled() && w >= 44.0 && h >= 24.0
+    }
+
+    fn frost_surface(&self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) -> bool {
+        if !Self::frosts(w, h) || w < 120.0 || h < 90.0 || color.a < 0.6 {
+            return false;
         }
+        if !super::glass::draw(x, y, w, h, radius, color) {
+            return false;
+        }
+        self.glass_rim(x, y, w, h, radius);
+        true
+    }
+
+    fn frost_color(w: f32, h: f32, color: Color) -> Color {
+        if Self::frosts(w, h) && color.a >= 0.6 {
+            Color::new(color.r, color.g, color.b, color.a * 0.62)
+        } else {
+            color
+        }
+    }
+
+    fn glass_rim(&self, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+        if !Self::frosts(w, h) {
+            return;
+        }
+        let light = |a: f32| Color::new(1.0, 1.0, 1.0, a);
+        self.stroke_round(x, y, w, h, radius, 1.0, light(0.11));
+        let inset = radius.min(w / 2.0);
+        let half = (w / 2.0 - inset).max(0.0);
+        self.fill_hgrad(x + inset, y + 1.0, half, 1.0, light(0.0), light(0.34));
+        self.fill_hgrad(x + inset + half, y + 1.0, half, 1.0, light(0.34), light(0.0));
     }
 
     pub fn fill_round4(&self, x: f32, y: f32, w: f32, h: f32, radii: [f32; 4], color: Color) {
@@ -1248,6 +1302,11 @@ impl Ui {
             draw_rectangle(x, y, w, h, color);
             return;
         }
+        if self.frost_surface(x, y, w, h, r[0], color) {
+            return;
+        }
+        let rim = color.a >= 0.02;
+        let color = Self::frost_color(w, h, color);
         let f = (0.5 / layout_scale().max(0.5)).min(max);
         let inner = inset_outline(x, y, w, h, r, f);
         let center = vec2(x + w / 2.0, y + h / 2.0);
@@ -1262,6 +1321,10 @@ impl Ui {
         let outer = inset_outline(x, y, w, h, r, -f);
         append_ring(&mut m, &inner, color, &outer, transparent(color));
         draw_mesh(&m);
+        drop(m);
+        if rim {
+            self.glass_rim(x, y, w, h, r[0]);
+        }
     }
 
     pub fn stroke_round(
@@ -1576,4 +1639,3 @@ fn append_ring(mesh: &mut Mesh, a: &Outline, color_a: Color, b: &Outline, color_
             .extend_from_slice(&[i, i + 1, j + 1, i, j + 1, j]);
     }
 }
-

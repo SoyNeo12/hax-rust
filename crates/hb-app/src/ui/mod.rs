@@ -14,7 +14,6 @@ mod glyphs;
 mod image_editor_view;
 mod layout;
 mod lobby;
-pub(crate) mod memory_bench;
 pub(crate) mod lyric_layout;
 mod music_art;
 pub(crate) mod music_view;
@@ -219,7 +218,6 @@ pub enum Setting {
     OptStraight,
     CameraSmooth,
     LowLatency,
-    UiMotion,
     Glass,
     Density,
     GameRes,
@@ -255,7 +253,7 @@ pub struct SettingsState {
     pub camera_smooth: usize,
     pub low_latency: bool,
     pub ui_motion: bool,
-    pub glass: usize,
+    pub glass: bool,
     pub density: usize,
     pub game_res: usize,
     pub font: usize,
@@ -341,7 +339,7 @@ impl Default for SettingsState {
             camera_smooth: 2,
             low_latency: false,
             ui_motion: true,
-            glass: 2,
+            glass: true,
             density: 1,
             game_res: 0,
             font: 0,
@@ -2564,7 +2562,7 @@ impl Shell {
 
     fn update_state(&mut self, dt: f64) {
         anim::set_reduced(!self.settings.ui_motion);
-        glass::set_level(self.settings.glass);
+        glass::set_enabled(self.settings.glass);
         let elapsed = if dt.is_finite() { dt.max(0.) } else { 0. };
         let dt = elapsed.min(0.1);
         self.render_dt = if self.replay_export.busy { 0. } else { elapsed };
@@ -3010,9 +3008,13 @@ impl Shell {
                 if self.music.visible && (self.music.open || self.music.mini) {
                     let frame = self.music_frame(canvas.width(), canvas.height());
                     self.music.layout_lyrics(ui, self.settings.font);
+                    glass::suppress(true);
                     music_view::draw(&mut canvas, &self.music.view_state(false), frame);
+                    glass::suppress(false);
                 } else if !docked_launcher {
+                    glass::suppress(true);
                     music_view::draw_fab(&mut canvas, &theme::get());
+                    glass::suppress(false);
                 }
             }
 
@@ -6969,8 +6971,8 @@ impl Shell {
                 Setting::OptField => self.settings.opt_field = !self.settings.opt_field,
                 Setting::OptStraight => self.settings.opt_straight = !self.settings.opt_straight,
                 Setting::LowLatency => self.settings.low_latency = !self.settings.low_latency,
-                Setting::UiMotion => self.settings.ui_motion = !self.settings.ui_motion,
                 Setting::Ball3d => self.settings.ball_3d = !self.settings.ball_3d,
+                Setting::Glass => self.settings.glass = !self.settings.glass,
                 Setting::ChatCompact => self.settings.chat_compact = !self.settings.chat_compact,
                 _ => {}
             },
@@ -6997,7 +6999,6 @@ impl Shell {
                     Setting::ChatSize => self.settings.chat_size = clamp(index, 4),
                     Setting::ChatOpacity => self.settings.chat_opacity = 20 + clamp(index, 17) * 5,
                     Setting::CameraSmooth => self.settings.camera_smooth = clamp(index, 4),
-                    Setting::Glass => self.settings.glass = clamp(index, 4),
                     _ => {}
                 }
             }
@@ -7565,91 +7566,6 @@ impl Shell {
         }
     }
 
-    pub fn demo(screen: Screen) -> Self {
-        let mut shell = Self::new(None);
-        shell.screen = screen;
-        shell.loader_done = true;
-        shell.screen_started = Instant::now() - Duration::from_secs(1);
-        shell.dialog_started = shell.screen_started;
-        shell.focus = Focus::None;
-        shell.rooms.status = RoomsStatus::Ready;
-        shell.rooms.geo = GeoLocation {
-            country: "es".into(),
-            latitude: 40.4,
-            longitude: -3.7,
-            ..GeoLocation::default()
-        };
-        shell.rooms.rooms = vec![
-            sample_room("h4xR0om", "Panda Futsal | ES", "es", 6, 12, false, 120.0),
-            sample_room("aBcD123", "HaxBall Classic", "br", 8, 8, false, 8200.0),
-            sample_room("Zz9PqLm", "Ranked 3v3", "de", 4, 6, true, 1500.0),
-            sample_room("mN0oP1q", "Solo practica", "ar", 1, 8, false, 9800.0),
-            sample_room("Qw3rTy5", "No Lag Arena", "us", 11, 16, false, 7100.0),
-        ];
-        shell.rooms.selected = Some(0);
-
-        shell.favorite_rooms.clear();
-        shell.favorites_only = false;
-        shell.notice = Some(
-            "¡Bienvenido a PandaRust! <b>HaxBall nativo</b> para Windows.<br/>Diviértete y juega limpio."
-                .into(),
-        );
-        shell.room.recording = false;
-        shell.create = CreateRoomState::new(&shell.nickname);
-        shell.connecting_log = vec![
-            "Conectando al servidor...".into(),
-            "Obteniendo información de la sala...".into(),
-            "Conectando al anfitrión de la sala...".into(),
-        ];
-        shell.disconnected_reason = "El anfitrión de la sala cerró la conexión.".into();
-        shell.stadium_selected = Some(0);
-        shell.location_selected = Some(countries::index_of("es").unwrap_or(0));
-        shell.simple = SimpleDialogState {
-            title: "Aviso".into(),
-            content: "Este es un diálogo de ejemplo.".into(),
-            buttons: vec!["Ok".into()],
-            affirmative: None,
-            primary: None,
-        };
-        shell.room_player = Some(1);
-        shell.room_password = "hunter2".into();
-        shell.kick = KickState {
-            player: 1,
-            reason: String::new(),
-            ban: false,
-        };
-        match screen {
-            Screen::Home => shell.focus = Focus::Nickname,
-            Screen::CreateRoom => shell.focus = Focus::CreateName,
-            Screen::Game | Screen::Room => {
-                shell.stadium_index = 0;
-                shell.start_practice();
-                shell.room.name = "Panda Futsal | ES".into();
-                shell.room.link = "https://www.haxball.com/play?c=panda".into();
-                shell.screen = screen;
-                shell.match_started = true;
-                if let Some(game) = &mut shell.game {
-                    game.score_red = 2;
-                    game.score_blue = 1;
-                    game.time = 154.0;
-                    let _ = game.add_player("Marta", Team::Red);
-                    let _ = game.add_player("Alex", Team::Blue);
-                    let _ = game.add_player("Spectator", Team::Spectator);
-                }
-                shell.push_chat("Panda: gg", theme::get().TEXT);
-                shell.push_chat("Marta: buena jugada", theme::get().TEAM_RED);
-                shell.push_notice("Alex was moved to Blue");
-                shell.push_notice("Marta was moved to Red");
-                shell.room_player = shell
-                    .game
-                    .as_ref()
-                    .and_then(|game| game.players.get(1).map(|player| player.id));
-            }
-            _ => {}
-        }
-        shell
-    }
-
     pub fn chat(&self) -> &[ChatLine] {
         &self.chat
     }
@@ -7800,27 +7716,3 @@ impl Shell {
         self.pending_host.is_some()
     }
 }
-
-fn sample_room(
-    id: &str,
-    name: &str,
-    country: &str,
-    players: u8,
-    max_players: u8,
-    password: bool,
-    distance: f32,
-) -> RoomInfo {
-    RoomInfo {
-        id: id.into(),
-        version: 9,
-        name: name.into(),
-        country: country.into(),
-
-        latitude: 40.4 - distance / 111.0,
-        longitude: -3.7,
-        password_protected: password,
-        max_players,
-        players,
-    }
-}
-

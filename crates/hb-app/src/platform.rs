@@ -185,6 +185,7 @@ pub fn pick_image() -> Option<PathBuf> {
          $d.Filter='Images|*.png;*.jpg;*.jpeg;*.webp;*.gif'; \
          if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){Write-Output $d.FileName}",
         "Seleccionar imagen",
+        None,
     )
 }
 
@@ -195,6 +196,7 @@ pub fn pick_stadium_file() -> Option<PathBuf> {
          $d.Filter='Stadium|*.hbs;*.json;*.json5'; \
          if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){Write-Output $d.FileName}",
         "Abrir estadio",
+        None,
     )
 }
 
@@ -204,7 +206,7 @@ pub fn pick_file(title: &str) -> Option<PathBuf> {
          $d.Title='{title}'; \
          if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){{Write-Output $d.FileName}}"
     );
-    dialog(&script, title)
+    dialog(&script, title, None)
 }
 
 pub fn save_file(title: &str, default_name: &str) -> Option<PathBuf> {
@@ -215,7 +217,7 @@ pub fn save_file(title: &str, default_name: &str) -> Option<PathBuf> {
         escape(title),
         escape(default_name)
     );
-    dialog(&script, title)
+    dialog(&script, title, Some(default_name))
 }
 
 pub fn pick_color(seed: &str) -> Option<String> {
@@ -249,7 +251,8 @@ pub fn pick_color(seed: &str) -> Option<String> {
     ))
 }
 
-fn dialog(script: &str, _title: &str) -> Option<PathBuf> {
+#[cfg(windows)]
+fn dialog(script: &str, _title: &str, _save: Option<&str>) -> Option<PathBuf> {
     let mut command = Command::new("powershell");
     command.args(["-NoProfile", "-STA", "-Command", script]);
     hide_window(&mut command);
@@ -259,6 +262,42 @@ fn dialog(script: &str, _title: &str) -> Option<PathBuf> {
     }
     let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
     (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+#[cfg(not(windows))]
+fn dialog(_script: &str, title: &str, save: Option<&str>) -> Option<PathBuf> {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+
+    let mut zenity = Command::new("zenity");
+    zenity.arg("--file-selection").arg(format!("--title={title}"));
+    if let Some(name) = save {
+        zenity
+            .arg("--save")
+            .arg(format!("--filename={home}/{name}"));
+    }
+
+    let mut kdialog = Command::new("kdialog");
+    kdialog.arg("--title").arg(title);
+    match save {
+        Some(name) => kdialog
+            .arg("--getsavefilename")
+            .arg(format!("{home}/{name}")),
+        None => kdialog.arg("--getopenfilename").arg(&home),
+    };
+
+    for mut command in [zenity, kdialog] {
+        let Ok(output) = command.stderr(Stdio::null()).output() else {
+            continue;
+        };
+        if !output.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&output.stdout);
+        let path = path.trim_end_matches('\n');
+        return (!path.is_empty()).then(|| PathBuf::from(path));
+    }
+    eprintln!("Instalá zenity o kdialog para elegir archivos.");
+    None
 }
 
 fn escape(value: &str) -> String {

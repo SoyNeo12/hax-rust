@@ -184,7 +184,7 @@ pub(in crate::ui) fn profile_overlay(shell: &Shell, c: &mut Canvas) {
         })
         .max(1.);
     let (x, y) = ((sw - w) / 2., (sh - h) / 2.);
-    c.ui.fill_rect(0., 0., sw, sh, Color::new(0., 0., 0., 0.65));
+    c.ui.fill_rect(0., 0., sw, sh, Color::new(0., 0., 0., 0.38));
     c.hit_blocker(0., 0., sw, sh);
     c.hit(0., 0., sw, sh, Action::ProfilePanel(ProfilePanel::Closed));
     if let ProfilePanel::Player(_) = shell.profile_panel {
@@ -194,13 +194,20 @@ pub(in crate::ui) fn profile_overlay(shell: &Shell, c: &mut Canvas) {
         return;
     }
     c.hit_blocker(x, y, w, h);
-    c.ui.fill_vgrad_round(x, y, w, h, 16., p.PANEL2_A, p.PANEL2_B);
+    c.ui.soft_shadow(x, y, w, h, 20., 48., 18., Color::new(0., 0., 0., 0.5));
+    if super::super::glass::enabled() {
+        c.ui.glass_round(x, y, w, h, 20., p.PANEL2_A, p.accent(0.3));
+    } else {
+        c.ui.fill_vgrad_round(x, y, w, h, 20., p.PANEL2_A, p.PANEL2_B);
+        c.ui.stroke_round(x, y, w, h, 20., 1., p.accent(0.3));
+    }
     let label = match shell.profile_panel {
         ProfilePanel::Delete => "¿Borrar tu perfil?",
         ProfilePanel::Player(_) => "Perfil",
         _ => "Más jugadores",
     };
-    c.ui.text(label, x + 18., y + 32., 18., p.TEXT_HEAD, true);
+    c.ui.fill_round(x + 18., y + 17., 4., 18., 2., p.ACCENT_BRIGHT);
+    c.ui.text(label, x + 30., y + 32., 18., p.TEXT_HEAD, true);
     settings_button(
         c,
         x + w - 44.,
@@ -257,7 +264,8 @@ pub(in crate::ui) fn profile_overlay(shell: &Shell, c: &mut Canvas) {
         ProfilePanel::Player(_) => {}
         ProfilePanel::More => {
             let fy = y + 52.;
-            c.ui.fill_round(x + 14., fy, w - 28., 32., 8., p.INPUT);
+            c.ui.fill_round(x + 14., fy, w - 28., 32., 10., p.with_alpha(p.INPUT, 0.55));
+            c.ui.stroke_round(x + 14., fy, w - 28., 32., 10., 1., p.accent(0.3));
             let query = &shell.profile_search;
             let focus = super::super::text_edit::active_field()
                 == super::super::text_edit::Field::from_focus(Focus::ProfileSearch);
@@ -297,12 +305,26 @@ pub(in crate::ui) fn profile_overlay(shell: &Shell, c: &mut Canvas) {
                 if ry + 39. <= clip.y || ry >= clip.bottom() {
                     continue;
                 }
-                let row = format!("{}    {}", i + 1, u.name);
+                let (rx, rw) = (clip.x, clip.w - 14.);
+                let hover = u.uid != uid
+                    && c.hovered(rx, ry, rw, 36.)
+                    && c.hovered(clip.x, clip.y, clip.w, clip.h);
+                let fill = if hover { 0.14 } else { 0.055 };
+                c.ui.fill_round(rx, ry + 1., rw, 35., 11., p.with_alpha(p.TEXT_HEAD, fill));
+                c.ui.fill_round(rx + 8., ry + 6., 30., 25., 8., p.accent(0.24));
+                c.ui.text_centered(
+                    &(i + 1).to_string(),
+                    rx + 23.,
+                    ry + 23.,
+                    12.,
+                    p.TEXT_HEAD,
+                    true,
+                );
                 c.ui.text(
-                    &c.ui.truncate_ref(&row, clip.w - 20., 13., true),
-                    clip.x + 8.,
-                    ry + 25.,
-                    13.,
+                    &c.ui.truncate_ref(&u.name, rw - 62., 13.5, true),
+                    rx + 50.,
+                    ry + 23.,
+                    13.5,
                     p.TEXT_HEAD,
                     true,
                 );
