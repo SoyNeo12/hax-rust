@@ -11,7 +11,7 @@ temporal cuando el servidor pide un captcha (se cierra al terminar el captcha, a
 - Música integrada, sin anuncios y sin costo.
 - Rich Presence y actualizador contra las nuevas versiones de la app.
 
-## Compilar
+## Compilar en Windows
 
 Hace falta Rust, MSYS2 MINGW64 y el SDK compartido de FFmpeg 6.1. En
 PowerShell, desde la raíz del repositorio:
