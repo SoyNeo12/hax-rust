@@ -251,7 +251,6 @@ pub struct SettingsState {
     pub opt_field: bool,
     pub opt_straight: bool,
     pub camera_smooth: usize,
-    pub low_latency: bool,
     pub ui_motion: bool,
     pub glass: bool,
     pub density: usize,
@@ -337,7 +336,6 @@ impl Default for SettingsState {
             opt_field: false,
             opt_straight: false,
             camera_smooth: 2,
-            low_latency: false,
             ui_motion: true,
             glass: true,
             density: 1,
@@ -3952,9 +3950,6 @@ impl Shell {
         self.chat_drag = None;
         self.camera_chat = None;
     }
-    pub(crate) fn low_latency(&self) -> bool {
-        self.settings.low_latency
-    }
 
     pub fn game_keyboard_clear(&self) -> bool {
         self.focus == Focus::None
@@ -6970,7 +6965,6 @@ impl Shell {
                 Setting::OptNames => self.settings.opt_names = !self.settings.opt_names,
                 Setting::OptField => self.settings.opt_field = !self.settings.opt_field,
                 Setting::OptStraight => self.settings.opt_straight = !self.settings.opt_straight,
-                Setting::LowLatency => self.settings.low_latency = !self.settings.low_latency,
                 Setting::Ball3d => self.settings.ball_3d = !self.settings.ball_3d,
                 Setting::Glass => self.settings.glass = !self.settings.glass,
                 Setting::ChatCompact => self.settings.chat_compact = !self.settings.chat_compact,

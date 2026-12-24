@@ -233,7 +233,6 @@ pub fn load() -> PersistentState {
     s.opt_field = get_bool("panda-opt-field", s.opt_field);
     s.opt_straight = get_bool("panda-opt-straight", s.opt_straight);
     s.camera_smooth = get_usize("pandaCameraSmooth", s.camera_smooth).min(3);
-    s.low_latency = get_bool("pandaLowLatency", s.low_latency);
     s.glass = storage::get("pandaGlass").map(|v| v != "0").unwrap_or(s.glass);
     s.density = option("pandaDensity", DENSITIES, s.density);
     s.game_res = option("pandaGameRes", RASTERS, s.game_res);
@@ -293,7 +292,6 @@ pub fn save(state: &PersistentState) {
         set_bool(edit, "panda-opt-field", s.opt_field);
         set_bool(edit, "panda-opt-straight", s.opt_straight);
         edit.set("pandaCameraSmooth", s.camera_smooth.to_string());
-        set_bool(edit, "pandaLowLatency", s.low_latency);
         edit.remove("pandaUiMotion");
         set_bool(edit, "pandaGlass", s.glass);
         save_option(edit, "pandaDensity", DENSITIES, s.density);

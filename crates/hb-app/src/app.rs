@@ -62,28 +62,6 @@ fn raise_timer_resolution() {
     }
 }
 
-pub(crate) async fn present_frame(
-    start: Instant,
-    fps: u32,
-    low_latency: bool,
-    input_changed: bool,
-) -> Instant {
-    if fps != 0 {
-        let mut rest = remaining_frame_time(fps, start.elapsed());
-        if low_latency && input_changed {
-            rest = rest.mul_f32(0.2);
-        }
-        if !rest.is_zero() {
-            std::thread::sleep(rest);
-        }
-    }
-    next_frame().await;
-    if low_latency {
-        unsafe { macroquad::miniquad::graphics::raw_gl::glFinish() };
-    }
-    Instant::now()
-}
-
 pub fn run(
     profile_rooms: bool,
     profile_memory: bool,
@@ -193,20 +171,7 @@ pub fn run(
             }
 
             let presenting = profile.as_ref().map(|_| Instant::now());
-            let active_match = matches!(shell.screen, Screen::Game | Screen::Room);
-            let fps = effective_frame_limit(
-                shell.settings.fps_option().0,
-                shell.music.visible,
-                active_match,
-            );
-            let presented_at = present_frame(
-                now,
-                fps,
-                shell.low_latency(),
-                shell.input_changed_recently,
-            )
-            .await;
-            shell.finish_input_presentation(presented_at);
+
             if let (Some(profile), Some(u), Some(d), Some(p)) =
                 (&mut profile, updating, drawing, presenting)
             {

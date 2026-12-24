@@ -831,16 +831,6 @@ pub fn settings_dialog(shell: &Shell, c: &mut Canvas) {
     c.ui.fill_round(x + 18., y + 17., 4., 30., 2., p.ACCENT_BRIGHT);
     c.ui.fill_round(x + 17., y + 16., 6., 32., 3., p.accent(0.22));
     c.ui.text("Ajustes", x + 32., title_y, 22., p.TEXT_HEAD, true);
-    if !compact {
-        c.ui.text(
-            "Personalizá tu experiencia",
-            x + 33.,
-            y + 57.,
-            11.0,
-            p.TEXT_DIM,
-            false,
-        );
-    }
     c.ui.fill_hgrad(x + 1., nav_y, w - 2., 1., p.accent(0.35), settings_line());
     let close = 30.;
     let cx = x + w - 13. - close;
@@ -958,20 +948,6 @@ pub fn settings_dialog(shell: &Shell, c: &mut Canvas) {
         }
         c.hit(bx, ty, tab_w, bh, Action::SettingsTab(index));
         by += bh + 2.;
-    }
-    if !compact && y + h - by > 52.0 {
-        let fy = y + h - 46.0;
-        c.ui.fill_round(x + 12., fy, nav_w - 24., 34., 9., p.accent(0.07));
-        c.ui.stroke_round(x + 12., fy, nav_w - 24., 34., 9., 1., settings_line());
-        c.ui.text("Atajos de texto", x + 21., fy + 13., 11., p.TEXT_HEAD, true);
-        c.ui.text(
-            "Ctrl+A / C / X / V · arrastrá para seleccionar",
-            x + 21.,
-            fy + 27.,
-            9.5,
-            p.TEXT_DIM,
-            false,
-        );
     }
 
     let main_x = x + nav_w;
@@ -1118,15 +1094,14 @@ fn settings_video_tab(shell: &Shell, c: &mut Canvas, x: f32, w: f32, cursor: &mu
         super::Setting::CameraSmooth,
         true,
     );
-    settings_toggle_hint(
+    settings_toggle(
         c,
         x,
         w,
         cursor,
-        "Modo baja latencia",
-        "Entrega los cambios de teclado sin esperar al límite de FPS.",
-        s.low_latency,
-        Action::ToggleSetting(super::Setting::LowLatency),
+        "Glassmorphism",
+        s.glass,
+        Action::ToggleSetting(super::Setting::Glass),
     );
     settings_group(c, x, w, cursor, "CANCHA");
     settings_option(
