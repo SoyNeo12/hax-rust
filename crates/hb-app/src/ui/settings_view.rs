@@ -1954,8 +1954,6 @@ fn settings_visuals_tab(
     w: f32,
     cursor: &mut SettingsCursor,
 ) {
-    let s = &shell.settings;
-
     settings_group(c, x, w, cursor, "PERFIL");
     settings_media_row(
         c,
@@ -1979,70 +1977,108 @@ fn settings_visuals_tab(
     profile::color_row(super::AccentTarget::Name, shell, c, x, w, cursor);
 
     settings_group(c, x, w, cursor, "PELOTA");
-    let preview = settings_media_row(
-        c,
-        x,
-        w,
-        cursor,
-        "Pelota (imagen)",
-        "",
-        &[
-            ("Subir imagen", Action::PickBallTexture, false),
-            (
-                "Ajustar",
-                Action::OpenImageEditor(crate::content::image_fit::ImageKind::Ball),
-                true,
-            ),
-            ("Quitar", Action::ClearBallTexture, true),
-        ],
-        true,
-        false,
-    );
-    let (bx, cy, thumb) = (preview.x, preview.y + preview.h / 2., preview.w);
-    let upload = crate::content::image_data::saved_ball();
-    let draw_ball = |tex: &Texture2D, source| {
-        draw_texture_ex(
-            tex,
-            bx,
-            cy - thumb / 2.,
-            WHITE,
-            DrawTextureParams {
-                source,
-                dest_size: Some(vec2(thumb, thumb)),
-                ..Default::default()
-            },
-        )
-    };
-    if s.ball_3d {
-        draw_ball(
-            crate::content::game_sprites::ball_texture(),
-            Some(crate::content::game_sprites::ball_source(0)),
-        );
-    } else if let Some(tex) = upload.as_ref() {
-        draw_ball(tex, None);
-        c.hit(
-            preview.x,
-            preview.y,
-            preview.w,
-            preview.h,
-            Action::OpenImageEditor(crate::content::image_fit::ImageKind::Ball),
-        );
-    } else {
-        draw_circle(bx + thumb / 2., cy, thumb / 2., WHITE);
-    }
-    settings_toggle(
-        c,
-        x,
-        w,
-        cursor,
-        "Pelota clásica 3D",
-        s.ball_3d,
-        Action::ToggleSetting(super::Setting::Ball3d),
-    );
+    settings_ball_row(c, x, w, cursor);
 
     settings_group(c, x, w, cursor, "AMBIENTE");
     settings_field_bg_row(c, x, w, cursor);
     settings_fake_ping_row(c, x, w, cursor, shell);
+}
+
+fn settings_ball_row(c: &mut Canvas, x: f32, w: f32, cursor: &mut SettingsCursor) {
+    use crate::content::ball_style::{self, BallMode};
+    let m = cursor.m;
+    let h = m.control_row_h();
+    let y = cursor.y;
+    let hover = c.hovered(x, y, w, h);
+    settings_card_box(c, x, y, w, h, hover);
+    let mode = BallMode::load();
+    let thumb = m.ctl;
+    let bx = x + m.pad_x;
+    let cy = y + h / 2.;
+    let upload = if mode == BallMode::Image {
+        crate::content::image_data::saved_ball()
+    } else {
+        None
+    };
+    match (mode, upload) {
+        (BallMode::Image, Some(tex)) => {
+            draw_texture_ex(
+                &tex,
+                bx,
+                cy - thumb / 2.,
+                WHITE,
+                DrawTextureParams {
+                    dest_size: Some(vec2(thumb, thumb)),
+                    ..Default::default()
+                },
+            );
+        }
+        _ => {
+            let fill = if mode == BallMode::Color {
+                ball_style::color()
+            } else {
+                WHITE
+            };
+            draw_circle(bx + thumb / 2., cy, thumb / 2. - 1.5, fill);
+            draw_circle_lines(bx + thumb / 2., cy, thumb / 2. - 1.5, 2.0, BLACK);
+        }
+    }
+    let mut right = x + w - m.pad_x;
+    if mode == BallMode::Image {
+        for (label, action) in [
+            ("Quitar", Action::ClearBallTexture),
+            (
+                "Ajustar",
+                Action::OpenImageEditor(crate::content::image_fit::ImageKind::Ball),
+            ),
+        ] {
+            let bw = c.ui.width_semibold(label, 12.5) + 28.;
+            right -= bw;
+            settings_button(c, right, cy - m.ctl / 2., bw, m.ctl, m.fs, label, action, true);
+            right -= 8.;
+        }
+    }
+    let label = mode.label();
+    let labels: Vec<String> = BallMode::OPTIONS.iter().map(|m| m.label().into()).collect();
+    let selected = BallMode::OPTIONS.iter().position(|m| *m == mode).unwrap_or(2);
+    let sw = (c.ui.width_semibold(label, m.fs) + 44.0)
+        .clamp(96.0, (right - x - m.pad_x * 3. - thumb - c.ui.width_semibold("Pelota", m.title) - 24.).max(96.));
+    right -= sw;
+    settings_select_box(c, right, cy - m.ctl / 2., sw, label, m);
+    c.hit(
+        right,
+        cy - m.ctl / 2.,
+        sw,
+        m.ctl,
+        Action::OpenSelect {
+            options: labels,
+            actions: (0..BallMode::OPTIONS.len())
+                .map(Action::BallMode)
+                .collect(),
+            selected,
+        },
+    );
+    if mode == BallMode::Color {
+        right -= 8. + m.ctl * 0.72;
+        let size = m.ctl * 0.72;
+        c.ui.fill_round(right, cy - size / 2., size, size, 6., ball_style::color());
+        c.ui.stroke_round(right, cy - size / 2., size, size, 6., 1., theme::get().accent(0.4));
+        c.hit(
+            right,
+            cy - size / 2.,
+            size,
+            size,
+            Action::PickBallColor,
+        );
+    }
+    c.ui.text_semibold(
+        "Pelota",
+        bx + thumb + 9.,
+        paint::baseline(y, h, m.title),
+        m.title,
+        theme::get().TEXT_HEAD,
+    );
+    cursor.y += h + m.gap;
 }
 
 fn settings_field_bg_row(c: &mut Canvas, x: f32, w: f32, cursor: &mut SettingsCursor) {

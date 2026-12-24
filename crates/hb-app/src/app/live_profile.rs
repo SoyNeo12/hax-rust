@@ -50,7 +50,8 @@ fn render_config_signature(
     settings.team_colors.hash(&mut hasher);
     settings.goal_net.hash(&mut hasher);
     settings.aura_style.hash(&mut hasher);
-    settings.ball_3d.hash(&mut hasher);
+    crate::content::ball_style::BallMode::load().hash(&mut hasher);
+    crate::content::ball_style::color_hex().hash(&mut hasher);
     settings.font.hash(&mut hasher);
     settings.density.hash(&mut hasher);
     settings.chat_size.hash(&mut hasher);

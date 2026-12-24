@@ -14,7 +14,7 @@ use crate::content::{
     image_fit::{ImageFit, ImageKind},
 };
 use crate::ui::{SettingsState, Ui};
-use hb_core::view::{follow, BallRoll, Viewport};
+use hb_core::view::{follow, Viewport};
 use hb_core::{BackgroundKind, DiscKind, Game, Rgba, Stadium, Team, Vec2};
 use macroquad::prelude::*;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -65,7 +65,6 @@ fn small_i32_text(value: i32, buf: &mut [u8; 12]) -> &str {
 #[derive(Default)]
 pub struct MatchView {
     center: Vec2,
-    roll: BallRoll,
     surface: Option<RenderTarget>,
     circles: Option<Circles>,
     images: MatchImages,
@@ -253,7 +252,6 @@ impl MatchView {
             settings,
             local,
             &self.images,
-            &mut self.roll,
             circles,
         );
         self.nets.draw(&cam, w, h, true);
@@ -678,7 +676,13 @@ impl MatchImages {
             } else {
                 game_sprites::aura_texture(settings.aura_style)
             };
-            self.ball = image_data::saved_ball();
+            self.ball = if crate::content::ball_style::BallMode::load()
+                == crate::content::ball_style::BallMode::Image
+            {
+                image_data::saved_ball()
+            } else {
+                None
+            };
         }
         if settings.opt_avatars {
             return;
@@ -952,17 +956,13 @@ fn draw_discs(
     settings: &SettingsState,
     local: Option<u32>,
     images: &MatchImages,
-    roll: &mut BallRoll,
     circles: &mut Circles,
 ) {
     let z = camera.zoom as f32;
-    let thick = if settings.opt_lines { z } else { 2. * z };
+    let thick = if settings.opt_lines { z.max(1.0) } else { 2. * z };
+    let ball_mode = crate::content::ball_style::BallMode::load();
+    let ball_color = crate::content::ball_style::color();
     let screen = |p| camera.to_screen(p, width, height);
-
-    let ball_roll = game
-        .discs
-        .get(game.ball)
-        .map(|ball| roll.sample(ball.pos, ball.radius, game_sprites::BALL_FRAMES));
     for player in &game.players {
         let Some(d) = game.discs.get(player.disc) else {
             continue;
@@ -1036,22 +1036,23 @@ fn draw_discs(
             continue;
         }
         let selected = usize::try_from(game.stadium.visual_ball_disc) == Ok(index);
-        if selected && settings.ball_3d {
-            let (frame, rotation) = ball_roll.unwrap_or((0, 0.));
-            draw_texture_ex(
-                game_sprites::ball_texture(),
-                cx - r,
-                cy - r,
-                WHITE,
-                DrawTextureParams {
-                    dest_size: Some(vec2(2. * r, 2. * r)),
-                    source: Some(game_sprites::ball_source(frame)),
-                    rotation,
-                    ..Default::default()
-                },
-            );
-        } else if let Some(tex) = images.ball.as_ref().filter(|_| selected) {
-            sprite(tex, cx, cy, r);
+        if selected {
+            use crate::content::ball_style::BallMode;
+            match ball_mode {
+                BallMode::Color => circles.fill(cx, cy, r, ball_color),
+                BallMode::Image => {
+                    if let Some(tex) = images.ball.as_ref() {
+                        sprite(tex, cx, cy, r);
+                    } else if d.color.a != 0 {
+                        circles.fill(cx, cy, r, rgba(d.color));
+                    }
+                }
+                BallMode::Normal => {
+                    if d.color.a != 0 {
+                        circles.fill(cx, cy, r, rgba(d.color));
+                    }
+                }
+            }
         } else if d.color.a != 0 {
             circles.fill(cx, cy, r, rgba(d.color));
         }

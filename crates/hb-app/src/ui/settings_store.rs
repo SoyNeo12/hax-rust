@@ -246,7 +246,6 @@ pub fn load() -> PersistentState {
         &crate::content::settings::aura::AURA_STYLES.map(|pair| pair.0),
         s.aura_style,
     );
-    s.ball_3d = get_bool("pandaBall3d", s.ball_3d);
     s.bindings = storage::get("player_keys")
         .as_deref()
         .and_then(read_bindings)
@@ -307,7 +306,7 @@ pub fn save(state: &PersistentState) {
             &crate::content::settings::aura::AURA_STYLES.map(|pair| pair.0),
             s.aura_style,
         );
-        set_bool(edit, "pandaBall3d", s.ball_3d);
+        edit.remove("pandaBall3d");
         edit.remove("pandaBallDesign");
         edit.remove("pandaUseBallImage");
         edit.set("player_keys", write_bindings(&s.bindings));

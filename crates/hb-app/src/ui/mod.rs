@@ -226,7 +226,6 @@ pub enum Setting {
     ChatSize,
     ChatOpacity,
     ChatCompact,
-    Ball3d,
 }
 
 pub const INPUT_ACTIONS: [&str; 6] = ["Up", "Down", "Left", "Right", "Kick", "ToggleChat"];
@@ -267,7 +266,6 @@ pub struct SettingsState {
     pub chat_height: usize,
     pub chat_focus_height: usize,
     pub aura_style: usize,
-    pub ball_3d: bool,
     pub theme_sub: usize,
     pub bindings: [Vec<String>; INPUT_ACTIONS.len()],
     #[serde(skip)]
@@ -349,7 +347,6 @@ impl Default for SettingsState {
             chat_height: 160,
             chat_focus_height: 140,
             aura_style: 0,
-            ball_3d: false,
             theme_sub: 0,
             bindings,
             press_key: None,
@@ -539,6 +536,8 @@ pub enum Action {
     ColorMode(AccentTarget, usize),
     PickColor(AccentTarget, bool),
     ColorAngle(AccentTarget),
+    BallMode(usize),
+    PickBallColor,
     ProfilePanel(ProfilePanel),
     ConfirmOwnDelete,
     ResetOwnStats,
@@ -1745,6 +1744,9 @@ impl Shell {
         }
         let (key, _, _, _) = kind.keys();
         crate::content::local_storage::edit(|edit| edit.set(key, uri));
+        if kind == ImageKind::Ball {
+            crate::content::ball_style::BallMode::Image.save();
+        }
         true
     }
 
@@ -6790,9 +6792,34 @@ impl Shell {
                 self.pick_and_set_image(ImageKind::Ball, "No se pudo leer la imagen de la pelota")
             }
             Action::ClearBallTexture => {
+                use crate::content::ball_style::BallMode;
                 crate::content::local_storage::remove("pandaBallTexture");
+                crate::content::local_storage::remove("pandaBallZoom");
+                crate::content::local_storage::remove("pandaBallOx");
+                crate::content::local_storage::remove("pandaBallOy");
                 crate::content::local_storage::remove("pandaUseBallImage");
-                self.toast("Textura de pelota quitada");
+                BallMode::Normal.save();
+                self.toast("Imagen de pelota quitada");
+            }
+            Action::BallMode(index) => {
+                use crate::content::ball_style::BallMode;
+                let mode = BallMode::OPTIONS[index.min(BallMode::OPTIONS.len() - 1)];
+                mode.save();
+                if mode == BallMode::Image
+                    && crate::content::local_storage::get("pandaBallTexture").is_none()
+                {
+                    self.pick_and_set_image(
+                        ImageKind::Ball,
+                        "No se pudo leer la imagen de la pelota",
+                    );
+                }
+            }
+            Action::PickBallColor => {
+                use crate::content::ball_style;
+                let hex = ball_style::color_hex();
+                if let Some(value) = crate::platform::pick_color(&hex) {
+                    ball_style::set_color(value);
+                }
             }
             Action::OpenImageEditor(kind) => self.open_image_editor(kind),
             Action::ImageEditorPanStart => {
@@ -6973,7 +7000,6 @@ impl Shell {
                 Setting::OptNames => self.settings.opt_names = !self.settings.opt_names,
                 Setting::OptField => self.settings.opt_field = !self.settings.opt_field,
                 Setting::OptStraight => self.settings.opt_straight = !self.settings.opt_straight,
-                Setting::Ball3d => self.settings.ball_3d = !self.settings.ball_3d,
                 Setting::Glass => self.settings.glass = !self.settings.glass,
                 Setting::ChatCompact => self.settings.chat_compact = !self.settings.chat_compact,
                 _ => {}

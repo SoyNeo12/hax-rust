@@ -132,32 +132,3 @@ pub fn follow(
     center.y = center.y.clamp(-bounds.y.max(0.), bounds.y.max(0.));
 }
 
-#[derive(Default)]
-pub struct BallRoll {
-    last: Option<Vec2>,
-    angle: f64,
-    heading: f64,
-}
-impl BallRoll {
-
-    pub fn sample(&mut self, pos: Vec2, radius: f64, frames: u32) -> (u32, f32) {
-        if let Some(last) = self.last.replace(pos) {
-            let d = pos - last;
-            let distance = d.length();
-            let radius = radius.max(0.1);
-
-            if distance > 1e-5 && distance <= radius * 8.0 {
-                self.angle = (self.angle + distance / radius).rem_euclid(std::f64::consts::TAU);
-                if distance >= radius * 0.015 {
-                    self.heading = d.y.atan2(d.x);
-                }
-            }
-        }
-        let n = frames.max(1);
-        (
-            (self.angle / (std::f64::consts::TAU / f64::from(n))).round() as u32 % n,
-            self.heading as f32,
-        )
-    }
-}
-

@@ -33,6 +33,8 @@ fn note_change(key: &str) {
             | "pandaAvatarZoom"
             | "pandaAvatarOx"
             | "pandaAvatarOy"
+            | "pandaBallMode"
+            | "pandaBallColor"
             | "pandaBallTexture"
             | "pandaBallZoom"
             | "pandaBallOx"
