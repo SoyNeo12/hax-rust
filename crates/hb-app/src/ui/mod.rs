@@ -4591,11 +4591,10 @@ impl Shell {
                     return;
                 }
             };
+            let mut pending = None;
             loop {
-
-                let mut sent_command = false;
                 loop {
-                    match command_rx.try_recv() {
+                    match pending.take().map_or_else(|| command_rx.try_recv(), Ok) {
                         Ok(NetCommand::Chat(action_id, text)) => {
                             if let Err(e) = client.send_action_with_id(
                                 0,
@@ -4606,7 +4605,6 @@ impl Shell {
                                 client.close();
                                 return;
                             }
-                            sent_command = true;
                         }
                         Ok(NetCommand::Action(frame, action_id, event)) => {
                             let predicted = matches!(
@@ -4616,8 +4614,7 @@ impl Shell {
                             .then(|| event.clone());
                             match client.send_action_with_id(frame, action_id, event) {
                                 Ok(()) => {
-                                    sent_command = true;
-                                    if let (Some(id), Some(event)) = (client.local_id, predicted) {
+                                            if let (Some(id), Some(event)) = (client.local_id, predicted) {
                                         let _ = sender.send(Ok(NetEvent::LocalPrediction(
                                             FrameRecord {
                                                 frame,
@@ -4643,12 +4640,7 @@ impl Shell {
                         Err(TryRecvError::Empty) => break,
                     }
                 }
-                let wait = if sent_command {
-                    Duration::ZERO
-                } else {
-                    Duration::from_millis(1)
-                };
-                match client.poll(wait) {
+                match client.poll(Duration::ZERO) {
                     Ok(events) => {
                         for event in events {
                             let terminal =
@@ -4663,6 +4655,12 @@ impl Shell {
                         let _ = sender.send(Err(JoinFailure::Error(error.to_string())));
                         break;
                     }
+                }
+                // Sleeps up to 1 ms, but an input wakes the thread at once.
+                match command_rx.recv_timeout(Duration::from_millis(1)) {
+                    Ok(command) => pending = Some(command),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
             client.close();
@@ -7318,6 +7316,8 @@ impl Shell {
                 }
             }
             Action::RestartApp => {
+                // The new process reads the store as soon as it starts.
+                crate::content::local_storage::flush_pending();
                 match crate::platform::restart_app() {
                     Ok(()) => self.quit_requested = true,
                     Err(error) => self.toast(format!("No se pudo reiniciar la app: {error}")),

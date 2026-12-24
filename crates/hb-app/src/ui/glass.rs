@@ -1,4 +1,12 @@
-use macroquad::miniquad::{graphics::raw_gl, PassAction};
+//! Frosted glass: the backdrop is blurred once with a dual-Kawase chain on tiny
+//! render targets, so each panel pixel costs a single texture read.
+
+use macroquad::miniquad::{
+    self, graphics::raw_gl, Bindings, BlendFactor, BlendState, BlendValue, BufferLayout,
+    BufferSource, BufferType, BufferUsage, Equation, PassAction, Pipeline, PipelineParams,
+    RenderingBackend, ShaderMeta, UniformBlockLayout, UniformsSource, VertexAttribute,
+    VertexFormat,
+};
 use macroquad::prelude::*;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -7,6 +15,48 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 static SUPPRESSED: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU64 = AtomicU64::new(1);
 static CAPTURED_FRAME: AtomicU64 = AtomicU64::new(0);
+
+const BLUR_VERTEX: &str = r#"#version 100
+attribute vec2 position;
+varying vec2 uv;
+void main() {
+    uv = position * 0.5 + 0.5;
+    gl_Position = vec4(position, 0.0, 1.0);
+}
+"#;
+
+const DOWN_FRAGMENT: &str = r#"#version 100
+precision mediump float;
+varying vec2 uv;
+uniform sampler2D Source;
+uniform vec2 Texel;
+void main() {
+    vec3 c = texture2D(Source, uv).rgb * 4.0;
+    c += texture2D(Source, uv + Texel).rgb;
+    c += texture2D(Source, uv - Texel).rgb;
+    c += texture2D(Source, uv + vec2(Texel.x, -Texel.y)).rgb;
+    c += texture2D(Source, uv - vec2(Texel.x, -Texel.y)).rgb;
+    gl_FragColor = vec4(c / 8.0, 1.0);
+}
+"#;
+
+const UP_FRAGMENT: &str = r#"#version 100
+precision mediump float;
+varying vec2 uv;
+uniform sampler2D Source;
+uniform vec2 Texel;
+void main() {
+    vec3 c = texture2D(Source, uv + vec2(-Texel.x * 2.0, 0.0)).rgb;
+    c += texture2D(Source, uv + vec2(Texel.x * 2.0, 0.0)).rgb;
+    c += texture2D(Source, uv + vec2(0.0, -Texel.y * 2.0)).rgb;
+    c += texture2D(Source, uv + vec2(0.0, Texel.y * 2.0)).rgb;
+    c += texture2D(Source, uv + Texel).rgb * 2.0;
+    c += texture2D(Source, uv - Texel).rgb * 2.0;
+    c += texture2D(Source, uv + vec2(Texel.x, -Texel.y)).rgb * 2.0;
+    c += texture2D(Source, uv - vec2(Texel.x, -Texel.y)).rgb * 2.0;
+    gl_FragColor = vec4(c / 12.0, 1.0);
+}
+"#;
 
 const VERTEX: &str = r#"#version 100
 attribute vec3 position;
@@ -22,15 +72,18 @@ void main() {
 "#;
 
 const FRAGMENT: &str = r#"#version 100
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 varying vec2 uv_screen;
 uniform sampler2D Backdrop;
 uniform vec4 Rect;
 uniform vec2 Resolution;
 uniform vec4 Tint;
 uniform float Radius;
-uniform float Blur;
-uniform float Sheen;
+uniform float Shadow;
 
 float sdf(vec2 p, vec4 r, float rad) {
     vec2 half_size = r.zw * 0.5 - vec2(rad);
@@ -38,76 +91,164 @@ float sdf(vec2 p, vec4 r, float rad) {
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
 }
 
-float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-
 void main() {
     vec2 p = vec2(uv_screen.x * Resolution.x, (1.0 - uv_screen.y) * Resolution.y);
     float rad = min(Radius, min(Rect.z, Rect.w) * 0.5);
     float d = sdf(p, Rect, rad);
     float cov = clamp(0.5 - d, 0.0, 1.0);
-    if (cov <= 0.001) discard;
+    if (cov <= 0.0) {
+        if (Shadow <= 0.0) discard;
+        float sd = sdf(p - vec2(0.0, Shadow * 0.3), Rect, rad);
+        float fall = 1.0 - clamp(sd / Shadow, 0.0, 1.0);
+        gl_FragColor = vec4(0.0, 0.0, 0.0, 0.30 * fall * fall);
+        return;
+    }
 
     vec2 rel = p - (Rect.xy + Rect.zw * 0.5);
     vec2 q = abs(rel) - (Rect.zw * 0.5 - vec2(rad));
     vec2 n = (q.x > 0.0 && q.y > 0.0) ? normalize(q) : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
     n *= sign(rel);
-    float edge = clamp(1.0 + d / 18.0, 0.0, 1.0);
-    vec2 base = uv_screen + vec2(-n.x, n.y) * edge * edge * 14.0 / max(Resolution, vec2(1.0));
 
-    vec2 s = vec2(Blur * 1.8) / max(Resolution, vec2(1.0));
-    vec3 col = vec3(0.0);
-    float total = 0.0;
-    for (int i = 0; i < 32; i++) {
-        float k = (float(i) + 0.5) / 32.0;
-        float a = float(i) * 2.399963;
-        float weight = exp(-2.5 * k);
-        col += texture2D(Backdrop, base + vec2(cos(a), sin(a)) * sqrt(k) * s).rgb * weight;
-        total += weight;
+    // Lens-like bend with a slight color split, only in the band next to the edge.
+    float edge = clamp(1.0 + d / 22.0, 0.0, 1.0);
+    vec3 col;
+    if (edge > 0.0) {
+        vec2 bend = vec2(-n.x, n.y) * edge * edge * 18.0 / max(Resolution, vec2(1.0));
+        col.r = texture2D(Backdrop, uv_screen + bend * 1.12).r;
+        col.g = texture2D(Backdrop, uv_screen + bend).g;
+        col.b = texture2D(Backdrop, uv_screen + bend * 0.88).b;
+    } else {
+        col = texture2D(Backdrop, uv_screen).rgb;
     }
-    col /= total;
 
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
-    col = clamp(mix(vec3(luma), col, 1.35), 0.0, 1.0);
-
-    col *= 1.0 - 0.35 * dot(col, vec3(0.299, 0.587, 0.114));
+    col = clamp(mix(vec3(luma), col, 1.55), 0.0, 1.0);
+    // Compress highlights so text stays readable over bright backdrops.
+    col *= 1.0 - 0.32 * luma;
     col = mix(col, Tint.rgb, Tint.a);
-    col = mix(col, vec3(1.0), 0.06);
-    float ty = clamp((p.y - Rect.y) / max(Rect.w, 1.0), 0.0, 1.0);
-    float tx = clamp((p.x - Rect.x) / max(Rect.z, 1.0), 0.0, 1.0);
-    float sheen = (1.0 - ty) * 0.62 + (1.0 - tx) * 0.38;
-    col += vec3(0.10, 0.12, 0.16) * sheen * Sheen;
-    float facing = dot(n, normalize(vec2(-0.5, -1.0)));
-    float rim = smoothstep(2.2, 0.0, abs(d + 1.0));
-    col += vec3(0.55, 0.62, 0.75) * rim * (max(facing, 0.0) + max(-facing, 0.0) * 0.45 + 0.12) * Sheen * 0.45;
-    col += (hash(gl_FragCoord.xy) - 0.5) * 3.0 / 255.0;
+    col += 0.045;
+
+    vec2 t = clamp((p - Rect.xy) / max(Rect.zw, vec2(1.0)), 0.0, 1.0);
+    float top = 1.0 - t.y;
+    col += vec3(0.075, 0.085, 0.11) * (top * top * 0.8 + (1.0 - t.x) * 0.2);
+
+    // Light catches the rim facing the top-left, with a weaker bounce opposite.
+    float facing = dot(n, vec2(-0.447, -0.894));
+    float rim = 1.0 - smoothstep(0.0, 1.8, abs(d + 1.1));
+    float light = max(facing, 0.0) * 0.9 + max(-facing, 0.0) * 0.4 + 0.12;
+    col += vec3(0.60, 0.68, 0.82) * rim * light * 0.55;
+    col += vec3(0.05, 0.06, 0.08) * edge * edge * edge;
+
+    // Fine static grain hides banding.
+    vec3 h = fract(vec3(gl_FragCoord.xyx) * 0.1031);
+    h += dot(h, h.yzx + 33.33);
+    col += (fract((h.x + h.y) * h.z) - 0.5) * 2.0 / 255.0;
     gl_FragColor = vec4(col, cov);
 }
 "#;
 
-const BLUR: f32 = 20.0;
-const TINT_ALPHA: f32 = 0.30;
-const SHEEN: f32 = 0.9;
+const TINT_ALPHA: f32 = 0.34;
+const SHADOW: f32 = 22.0;
+/// Render target sizes as divisors of the framebuffer; the panel samples `QUARTER`.
+const DIVISORS: [u32; 4] = [2, 4, 8, 16];
+const QUARTER: usize = 1;
 
+#[repr(C)]
+struct BlurUniforms {
+    texel: [f32; 2],
+}
+
+struct Blur {
+    down: Pipeline,
+    up: Pipeline,
+    bindings: Bindings,
+}
+
+impl Blur {
+    fn new(ctx: &mut dyn RenderingBackend) -> Option<Self> {
+        let vertices: [f32; 8] = [-1., -1., 1., -1., 1., 1., -1., 1.];
+        let indices: [u16; 6] = [0, 1, 2, 0, 2, 3];
+        let vertex_buffer = ctx.new_buffer(
+            BufferType::VertexBuffer,
+            BufferUsage::Immutable,
+            BufferSource::slice(&vertices),
+        );
+        let index_buffer = ctx.new_buffer(
+            BufferType::IndexBuffer,
+            BufferUsage::Immutable,
+            BufferSource::slice(&indices),
+        );
+        let mut pipeline = |fragment| {
+            let shader = ctx
+                .new_shader(
+                    miniquad::ShaderSource::Glsl {
+                        vertex: BLUR_VERTEX,
+                        fragment,
+                    },
+                    ShaderMeta {
+                        images: vec!["Source".into()],
+                        uniforms: UniformBlockLayout {
+                            uniforms: vec![miniquad::UniformDesc::new(
+                                "Texel",
+                                miniquad::UniformType::Float2,
+                            )],
+                        },
+                    },
+                )
+                .ok()?;
+            Some(ctx.new_pipeline(
+                &[BufferLayout::default()],
+                &[VertexAttribute::new("position", VertexFormat::Float2)],
+                shader,
+                PipelineParams::default(),
+            ))
+        };
+        Some(Self {
+            down: pipeline(DOWN_FRAGMENT)?,
+            up: pipeline(UP_FRAGMENT)?,
+            bindings: Bindings {
+                vertex_buffers: vec![vertex_buffer],
+                index_buffer,
+                images: Vec::new(),
+            },
+        })
+    }
+
+    fn pass(
+        &mut self,
+        ctx: &mut dyn RenderingBackend,
+        up: bool,
+        from: &RenderTarget,
+        to: &RenderTarget,
+    ) {
+        let uniforms = BlurUniforms {
+            texel: [1. / from.texture.width(), 1. / from.texture.height()],
+        };
+        self.bindings.images.clear();
+        self.bindings.images.push(from.texture.raw_miniquad_id());
+        ctx.begin_pass(
+            Some(to.render_pass.raw_miniquad_id()),
+            PassAction::Nothing,
+        );
+        ctx.apply_pipeline(if up { &self.up } else { &self.down });
+        ctx.apply_bindings(&self.bindings);
+        ctx.apply_uniforms(UniformsSource::table(&uniforms));
+        ctx.draw(0, 6, 1);
+        ctx.end_render_pass();
+    }
+}
+
+#[derive(Default)]
 struct Resources {
     material: Option<Material>,
+    blur: Option<Blur>,
     tried: bool,
-    half: Option<RenderTarget>,
-    low: Option<RenderTarget>,
-    phys_w: u32,
-    phys_h: u32,
+    chain: Vec<RenderTarget>,
+    size: (u32, u32),
 }
 
 thread_local! {
-    static RES: RefCell<Resources> = RefCell::new(Resources {
-        material: None,
-        tried: false,
-        half: None,
-        low: None,
-        phys_w: 0,
-        phys_h: 0,
-    });
+    static RES: RefCell<Resources> = RefCell::new(Resources::default());
 }
 
 pub(crate) fn set_enabled(on: bool) {
@@ -126,7 +267,7 @@ pub(crate) fn begin_frame() {
     FRAME.fetch_add(1, Ordering::Relaxed);
 }
 
-fn ensure_material(res: &mut Resources) {
+fn ensure_shaders(res: &mut Resources) {
     if res.tried {
         return;
     }
@@ -137,52 +278,68 @@ fn ensure_material(res: &mut Resources) {
             fragment: FRAGMENT,
         },
         MaterialParams {
+            pipeline_params: PipelineParams {
+                color_blend: Some(BlendState::new(
+                    Equation::Add,
+                    BlendFactor::Value(BlendValue::SourceAlpha),
+                    BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                )),
+                ..Default::default()
+            },
             uniforms: vec![
                 UniformDesc::new("Rect", UniformType::Float4),
                 UniformDesc::new("Resolution", UniformType::Float2),
                 UniformDesc::new("Tint", UniformType::Float4),
                 UniformDesc::new("Radius", UniformType::Float1),
-                UniformDesc::new("Blur", UniformType::Float1),
-                UniformDesc::new("Sheen", UniformType::Float1),
+                UniformDesc::new("Shadow", UniformType::Float1),
             ],
             textures: vec!["Backdrop".into()],
-            ..Default::default()
         },
     )
+    .map_err(|error| eprintln!("PandaRust: shader de glassmorphism: {error}"))
     .ok();
+    let gl = unsafe { macroquad::window::get_internal_gl() };
+    res.blur = Blur::new(gl.quad_context);
 }
 
-fn ensure_target(res: &mut Resources, phys_w: u32, phys_h: u32) {
-    if res.low.is_some() && res.phys_w == phys_w && res.phys_h == phys_h {
+fn ensure_targets(res: &mut Resources, phys_w: u32, phys_h: u32) {
+    if !res.chain.is_empty() && res.size == (phys_w, phys_h) {
         return;
     }
-    let target = |divisor: u32| {
-        let t = render_target((phys_w / divisor).max(1), (phys_h / divisor).max(1));
-        t.texture.set_filter(FilterMode::Linear);
-        t
-    };
-    res.half = Some(target(2));
-    res.low = Some(target(4));
-    res.phys_w = phys_w;
-    res.phys_h = phys_h;
+    res.chain = DIVISORS
+        .iter()
+        .map(|divisor| {
+            let t = render_target((phys_w / divisor).max(1), (phys_h / divisor).max(1));
+            t.texture.set_filter(FilterMode::Linear);
+            t
+        })
+        .collect();
+    res.size = (phys_w, phys_h);
 }
 
-fn capture(half: &RenderTarget, low: &RenderTarget, phys_w: u32, phys_h: u32) {
+fn framebuffer_binding() -> i32 {
+    let mut fb = 0;
+    unsafe { raw_gl::glGetIntegerv(raw_gl::GL_FRAMEBUFFER_BINDING, &mut fb) };
+    fb
+}
+
+/// Copies what has been drawn so far and blurs it.
+fn capture(res: &mut Resources) {
     let mut gl = unsafe { macroquad::window::get_internal_gl() };
     gl.flush();
     let ctx = gl.quad_context;
-    let mut source_fb = 0;
-    unsafe {
-        raw_gl::glGetIntegerv(raw_gl::GL_FRAMEBUFFER_BINDING, &mut source_fb);
-    }
-    let (mut src_w, mut src_h) = (phys_w as i32, phys_h as i32);
-    for target in [half, low] {
+    let mut source_fb = framebuffer_binding();
+    let (mut src_w, mut src_h) = (res.size.0 as i32, res.size.1 as i32);
+    // Two linear blits: full size to half, half to quarter.
+    for target in &res.chain[..=QUARTER] {
         let dst_w = target.texture.width() as i32;
         let dst_h = target.texture.height() as i32;
-        ctx.begin_pass(Some(target.render_pass.raw_miniquad_id()), PassAction::Nothing);
-        let mut target_fb = 0;
+        ctx.begin_pass(
+            Some(target.render_pass.raw_miniquad_id()),
+            PassAction::Nothing,
+        );
+        let target_fb = framebuffer_binding();
         unsafe {
-            raw_gl::glGetIntegerv(raw_gl::GL_FRAMEBUFFER_BINDING, &mut target_fb);
             raw_gl::glBindFramebuffer(raw_gl::GL_READ_FRAMEBUFFER, source_fb as u32);
             raw_gl::glBlitFramebuffer(
                 0,
@@ -201,21 +358,29 @@ fn capture(half: &RenderTarget, low: &RenderTarget, phys_w: u32, phys_h: u32) {
         source_fb = target_fb;
         (src_w, src_h) = (dst_w, dst_h);
     }
+    let Some(blur) = &mut res.blur else {
+        return;
+    };
+    for i in QUARTER..res.chain.len() - 1 {
+        blur.pass(ctx, false, &res.chain[i], &res.chain[i + 1]);
+    }
+    for i in (QUARTER..res.chain.len() - 1).rev() {
+        blur.pass(ctx, true, &res.chain[i + 1], &res.chain[i]);
+    }
 }
 
 pub(crate) fn available() -> bool {
     if !enabled() || super::paint::layout_width() != screen_width() {
         return false;
     }
-    let (phys_w, phys_h) = macroquad::miniquad::window::screen_size();
+    let (phys_w, phys_h) = miniquad::window::screen_size();
     if phys_w < 2. || phys_h < 2. {
         return false;
     }
-    RES.with(|cell| {
-        let mut res = cell.borrow_mut();
-        ensure_material(&mut res);
-        ensure_target(&mut res, phys_w as u32, phys_h as u32);
-        res.material.is_some() && res.low.is_some()
+    RES.with_borrow_mut(|res| {
+        ensure_shaders(res);
+        ensure_targets(res, phys_w as u32, phys_h as u32);
+        res.material.is_some() && res.blur.is_some()
     })
 }
 
@@ -224,33 +389,36 @@ pub(crate) fn draw(x: f32, y: f32, w: f32, h: f32, radius: f32, tint: Color) -> 
         return false;
     }
     let frame = FRAME.load(Ordering::Relaxed);
+    // Large panels sit on top of earlier ones, so they need a fresh backdrop.
     let large = w >= 300.0 && h >= 200.0;
-    if large || CAPTURED_FRAME.load(Ordering::Relaxed) != frame {
-        RES.with(|cell| {
-            let res = cell.borrow();
-            if let (Some(half), Some(low)) = (&res.half, &res.low) {
-                capture(half, low, res.phys_w, res.phys_h);
-                CAPTURED_FRAME.store(frame, Ordering::Relaxed);
-            }
-        });
-    }
-    let result = RES.with(|cell| {
-        let res = cell.borrow();
-        let (Some(material), Some(low)) = (&res.material, &res.low) else {
+    RES.with_borrow_mut(|res| {
+        if large || CAPTURED_FRAME.load(Ordering::Relaxed) != frame {
+            capture(res);
+            CAPTURED_FRAME.store(frame, Ordering::Relaxed);
+        }
+        let Some(material) = &res.material else {
             return false;
         };
-        let tint = Color::new(tint.r, tint.g, tint.b, TINT_ALPHA * tint.a);
+        let shadow = if large && radius > 0. { SHADOW } else { 0. };
         material.set_uniform("Rect", vec4(x, y, w, h));
         material.set_uniform("Resolution", vec2(screen_width(), screen_height()));
-        material.set_uniform("Tint", tint);
+        material.set_uniform(
+            "Tint",
+            Color::new(tint.r, tint.g, tint.b, TINT_ALPHA * tint.a),
+        );
         material.set_uniform("Radius", radius);
-        material.set_uniform("Blur", BLUR);
-        material.set_uniform("Sheen", SHEEN);
-        material.set_texture("Backdrop", low.texture.clone());
+        material.set_uniform("Shadow", shadow);
+        material.set_texture("Backdrop", res.chain[QUARTER].texture.clone());
         gl_use_material(material);
-        draw_rectangle(x, y, w, h, WHITE);
+        // The quad grows to make room for the drop shadow.
+        draw_rectangle(
+            x - shadow,
+            y - shadow * 0.7,
+            w + shadow * 2.0,
+            h + shadow * 2.0,
+            WHITE,
+        );
         gl_use_default_material();
         true
-    });
-    result
+    })
 }

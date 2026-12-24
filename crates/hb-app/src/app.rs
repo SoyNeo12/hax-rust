@@ -1,10 +1,12 @@
 use macroquad::prelude::*;
 use std::time::{Duration, Instant};
 
+
 mod bench;
 pub(crate) use bench::run as bench_replay;
 mod controls;
 mod live_profile;
+mod pacing;
 pub(crate) mod process_memory;
 
 use crate::ui::{Action, Dialog, Focus, Screen, Shell, Ui};
@@ -43,18 +45,6 @@ pub(crate) fn client_window() -> macroquad::conf::Conf {
     conf
 }
 
-fn remaining_frame_time(fps: u32, elapsed: Duration) -> Duration {
-    if fps == 0 {
-        Duration::ZERO
-    } else {
-        Duration::from_secs_f64(1. / f64::from(fps)).saturating_sub(elapsed)
-    }
-}
-
-fn effective_frame_limit(configured: u32, _music_visible: bool, _active_match: bool) -> u32 {
-    configured
-}
-
 fn raise_timer_resolution() {
     #[cfg(windows)]
     unsafe {
@@ -66,8 +56,10 @@ pub fn run(
     profile_rooms: bool,
     profile_memory: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-
+    // Must run before any thread is started or the GL context exists.
+    crate::platform::tune_process();
     raise_timer_resolution();
+    pacing::install();
 
     crate::content::music::media_file::clear_session_cache();
 
@@ -172,6 +164,16 @@ pub fn run(
 
             let presenting = profile.as_ref().map(|_| Instant::now());
 
+            pacing::set_limit(pacing::effective_limit(
+                shell.settings.fps_option().0,
+                matches!(shell.screen, Screen::Game | Screen::Room),
+                shell.game.is_some(),
+                held.blurred(),
+                shell.replay_export.busy,
+            ));
+            next_frame().await;
+            shell.finish_input_presentation(pacing::presented_at());
+
             if let (Some(profile), Some(u), Some(d), Some(p)) =
                 (&mut profile, updating, drawing, presenting)
             {
@@ -179,6 +181,7 @@ pub fn run(
             }
         }
     });
+    crate::content::local_storage::flush_pending();
     Ok(())
 }
 

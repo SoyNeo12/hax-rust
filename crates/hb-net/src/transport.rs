@@ -24,6 +24,8 @@ pub(crate) fn udp() -> Result<(UdpSocket, Vec<Candidate>), NetError> {
             candidates.push(candidate);
         }
     }
+    // Every network loop waits on its command channel, so reads must not block them.
+    socket.set_nonblocking(true)?;
     Ok((socket, candidates))
 }
 pub(crate) fn configs() -> [ChannelConfig; 3] {

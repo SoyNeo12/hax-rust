@@ -934,11 +934,12 @@ impl Ui {
     pub fn header_gradient(&self, height: f32) {
         let p = super::theme::get();
         if super::glass::enabled() {
+            // Bleeds past the window so only the bottom edge shows a rim.
             self.glass_round(
-                0.0,
-                0.0,
-                layout_width(),
-                height,
+                -4.0,
+                -4.0,
+                layout_width() + 8.0,
+                height + 4.0,
                 0.0,
                 p.HEAD_A,
                 p.with_alpha(p.TEXT_HEAD, 0.10),

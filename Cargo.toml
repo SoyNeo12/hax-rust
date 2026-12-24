@@ -32,11 +32,12 @@ macroquad = { git = "https://github.com/not-fl3/macroquad", rev = "8d602d3f8ebb8
 
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
 
 [patch.crates-io]
 ffmpeg-sys-next = { path = "vendor/ffmpeg-sys-next" }
+miniquad = { path = "vendor/miniquad" }
 maudio = { path = "vendor/maudio" }

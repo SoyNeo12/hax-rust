@@ -1029,6 +1029,41 @@ fn draw_discs(
         }
     }
 
+    // Balls and other discs go first: players are painted on top of them, as in HaxBall.
+    for (index, d) in game.discs.iter().enumerate() {
+        if matches!(d.kind, DiscKind::Player(_)) {
+            continue;
+        }
+        if d.radius < 0. {
+            break;
+        }
+        let (cx, cy) = screen(d.pos);
+        let r = d.radius as f32 * z;
+        if r <= 0. {
+            continue;
+        }
+        let selected = usize::try_from(game.stadium.visual_ball_disc) == Ok(index);
+        if selected && settings.ball_3d {
+            let (frame, rotation) = ball_roll.unwrap_or((0, 0.));
+            draw_texture_ex(
+                game_sprites::ball_texture(),
+                cx - r,
+                cy - r,
+                WHITE,
+                DrawTextureParams {
+                    dest_size: Some(vec2(2. * r, 2. * r)),
+                    source: Some(game_sprites::ball_source(frame)),
+                    rotation,
+                    ..Default::default()
+                },
+            );
+        } else if let Some(tex) = images.ball.as_ref().filter(|_| selected) {
+            sprite(tex, cx, cy, r);
+        } else if d.color.a != 0 {
+            circles.fill(cx, cy, r, rgba(d.color));
+        }
+        circles.outline(cx, cy, r, thick, BLACK);
+    }
     for p in &game.players {
         let Some(d) = game.discs.get(p.disc) else {
             continue;
@@ -1101,39 +1136,5 @@ fn draw_discs(
         if ready || !hide {
             circles.outline(cx, cy, r, thick, if ready { WHITE } else { BLACK });
         }
-    }
-    for (index, d) in game.discs.iter().enumerate() {
-        if matches!(d.kind, DiscKind::Player(_)) {
-            continue;
-        }
-        if d.radius < 0. {
-            break;
-        }
-        let (cx, cy) = screen(d.pos);
-        let r = d.radius as f32 * z;
-        if r <= 0. {
-            continue;
-        }
-        let selected = usize::try_from(game.stadium.visual_ball_disc) == Ok(index);
-        if selected && settings.ball_3d {
-            let (frame, rotation) = ball_roll.unwrap_or((0, 0.));
-            draw_texture_ex(
-                game_sprites::ball_texture(),
-                cx - r,
-                cy - r,
-                WHITE,
-                DrawTextureParams {
-                    dest_size: Some(vec2(2. * r, 2. * r)),
-                    source: Some(game_sprites::ball_source(frame)),
-                    rotation,
-                    ..Default::default()
-                },
-            );
-        } else if let Some(tex) = images.ball.as_ref().filter(|_| selected) {
-            sprite(tex, cx, cy, r);
-        } else if d.color.a != 0 {
-            circles.fill(cx, cy, r, rgba(d.color));
-        }
-        circles.outline(cx, cy, r, thick, BLACK);
     }
 }

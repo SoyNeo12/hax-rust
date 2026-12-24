@@ -1,4 +1,4 @@
-use super::{client_window, present_frame, Screen, Shell, Ui};
+use super::{client_window, pacing, Screen, Shell, Ui};
 use macroquad::prelude::*;
 use std::{
     path::Path,
@@ -45,6 +45,7 @@ pub(crate) fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     shell.mouse = (-100., -100.);
     let conf = client_window();
     let msaa = conf.miniquad_conf.sample_count;
+    pacing::install();
     macroquad::Window::from_config(conf, async move {
         let ui = Ui::load();
         println!("Cancha {map:08X} · tick inicial {frame} · {:.0}×{:.0} lógicos · DPR {:.2} · MSAA {msaa} · escala {} · resolución {} · sin límite · 1 s de calentamiento + 5 s de muestra",
@@ -70,7 +71,7 @@ pub(crate) fn run(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
             }
             shell.draw(&ui);
             let draw_and_update = now.elapsed();
-            present_frame(now, 0, false, false).await;
+            next_frame().await;
             if let Some(start) = begin {
                 cpu += draw_and_update;
                 intervals.push(now.elapsed());

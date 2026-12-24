@@ -6,6 +6,46 @@ use std::process::Command;
 #[cfg(not(windows))]
 use std::process::Stdio;
 
+/// Process-wide settings that reduce latency and stutter.
+pub(crate) fn tune_process() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{
+            GetCurrentProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation,
+            ABOVE_NORMAL_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+        };
+        let process = GetCurrentProcess();
+        let _ = SetPriorityClass(process, ABOVE_NORMAL_PRIORITY_CLASS);
+        // Opt out of EcoQoS so Windows does not park the game on slow cores or clocks.
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: 0,
+        };
+        let _ = SetProcessInformation(
+            process,
+            ProcessPowerThrottling,
+            (&raw const state).cast(),
+            std::mem::size_of_val(&state) as u32,
+        );
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // Mesa and NVIDIA: no forced vsync and no frames queued ahead.
+        // Anything the user already exported wins.
+        for (name, value) in [
+            ("vblank_mode", "0"),
+            ("__GL_SYNC_TO_VBLANK", "0"),
+            ("__GL_MaxFramesAllowed", "1"),
+        ] {
+            if std::env::var_os(name).is_none() {
+                std::env::set_var(name, value);
+            }
+        }
+    }
+}
+
 pub(crate) fn hide_window(command: &mut Command) {
     #[cfg(windows)]
     {

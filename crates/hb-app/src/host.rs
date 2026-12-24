@@ -68,9 +68,10 @@ impl HostLink {
                 host.close();
                 return;
             }
+            let mut pending = None;
             loop {
                 loop {
-                    match command_rx.try_recv() {
+                    match pending.take().map_or_else(|| command_rx.try_recv(), Ok) {
                         Ok(HostCommand::Send {
                             client_id,
                             channel,
@@ -103,7 +104,7 @@ impl HostLink {
                     }
                 }
 
-                match host.poll(Duration::from_millis(1)) {
+                match host.poll(Duration::ZERO) {
                     Ok(events) => {
                         for event in events {
                             let mapped = match event {
@@ -129,6 +130,12 @@ impl HostLink {
                         let _ = event_tx.send(HostNetEvent::Failed(error.to_string()));
                         break;
                     }
+                }
+                // Sleeps up to 1 ms, but an outgoing message wakes the thread at once.
+                match command_rx.recv_timeout(Duration::from_millis(1)) {
+                    Ok(command) => pending = Some(command),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
             host.close();

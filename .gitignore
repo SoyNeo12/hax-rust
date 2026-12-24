@@ -5,3 +5,4 @@
 /vendor/*
 !/vendor/ffmpeg-sys-next/
 !/vendor/maudio/
+!/vendor/miniquad/

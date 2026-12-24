@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -80,7 +80,68 @@ fn map() -> &'static Mutex<BTreeMap<String, String>> {
     })
 }
 
-fn flush(entries: &BTreeMap<String, String>) {
+type Snapshot = BTreeMap<String, String>;
+
+#[derive(Default)]
+struct Writer {
+    queued: Option<Snapshot>,
+    writing: bool,
+}
+
+static WRITER: (Mutex<Writer>, Condvar) = (
+    Mutex::new(Writer {
+        queued: None,
+        writing: false,
+    }),
+    Condvar::new(),
+);
+
+/// Queues the store for a background write so disk I/O never stalls a frame.
+/// Consecutive changes are coalesced into a single write.
+fn flush(entries: &Snapshot) {
+    static THREAD: OnceLock<bool> = OnceLock::new();
+    let threaded = *THREAD.get_or_init(|| {
+        std::thread::Builder::new()
+            .name("storage-writer".into())
+            .spawn(write_loop)
+            .is_ok()
+    });
+    if !threaded {
+        write_file(entries);
+        return;
+    }
+    let (lock, signal) = &WRITER;
+    lock.lock().unwrap_or_else(|e| e.into_inner()).queued = Some(entries.clone());
+    signal.notify_all();
+}
+
+fn write_loop() {
+    let (lock, signal) = &WRITER;
+    let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let Some(entries) = state.queued.take() else {
+            state = signal.wait(state).unwrap_or_else(|e| e.into_inner());
+            continue;
+        };
+        state.writing = true;
+        drop(state);
+        write_file(&entries);
+        state = lock.lock().unwrap_or_else(|e| e.into_inner());
+        state.writing = false;
+        signal.notify_all();
+    }
+}
+
+/// Blocks until every queued change is on disk. Call before exiting or restarting.
+pub fn flush_pending() {
+    let (lock, signal) = &WRITER;
+    let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+    while state.queued.is_some() || state.writing {
+        state = signal.wait(state).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+fn write_file(entries: &Snapshot) {
 
     let target = path();
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -187,7 +248,6 @@ pub fn is_obsolete_key(key: &str) -> bool {
                 | "pandaNativeUnlockHz"
                 | "panda-opt-no-msaa"
                 | "pandaReduceMotion"
-                | "pandaGlass"
         )
 }
 

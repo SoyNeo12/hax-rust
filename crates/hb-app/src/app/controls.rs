@@ -169,6 +169,9 @@ impl Held {
     pub fn clear(&mut self) {
         self.actions = 0;
     }
+    pub fn blurred(&self) -> bool {
+        self.blurred
+    }
     pub fn input(&self) -> Input {
         Input::from_bits(u32::from(self.actions & 31))
     }
