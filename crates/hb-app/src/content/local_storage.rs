@@ -98,8 +98,6 @@ static WRITER: (Mutex<Writer>, Condvar) = (
     Condvar::new(),
 );
 
-/// Queues the store for a background write so disk I/O never stalls a frame.
-/// Consecutive changes are coalesced into a single write.
 fn flush(entries: &Snapshot) {
     static THREAD: OnceLock<bool> = OnceLock::new();
     let threaded = *THREAD.get_or_init(|| {
@@ -134,7 +132,6 @@ fn write_loop() {
     }
 }
 
-/// Blocks until every queued change is on disk. Call before exiting or restarting.
 pub fn flush_pending() {
     let (lock, signal) = &WRITER;
     let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());

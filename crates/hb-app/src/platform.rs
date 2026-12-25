@@ -6,7 +6,6 @@ use std::process::Command;
 #[cfg(not(windows))]
 use std::process::Stdio;
 
-/// Process-wide settings that reduce latency and stutter.
 pub(crate) fn tune_process() {
     #[cfg(windows)]
     unsafe {
@@ -17,7 +16,6 @@ pub(crate) fn tune_process() {
         };
         let process = GetCurrentProcess();
         let _ = SetPriorityClass(process, ABOVE_NORMAL_PRIORITY_CLASS);
-        // Opt out of EcoQoS so Windows does not park the game on slow cores or clocks.
         let state = PROCESS_POWER_THROTTLING_STATE {
             Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
             ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
@@ -32,8 +30,6 @@ pub(crate) fn tune_process() {
     }
     #[cfg(target_os = "linux")]
     {
-        // Mesa and NVIDIA: no forced vsync and no frames queued ahead.
-        // Anything the user already exported wins.
         for (name, value) in [
             ("vblank_mode", "0"),
             ("__GL_SYNC_TO_VBLANK", "0"),
@@ -260,7 +256,6 @@ pub fn save_file(title: &str, default_name: &str) -> Option<PathBuf> {
     dialog(&script, title, Some(default_name))
 }
 
-/// Parses `#rgb`, `#rrggbb` (with or without `#`) into `0xRRGGBB`.
 fn parse_seed(seed: &str) -> Option<u32> {
     let digits = seed.trim().trim_start_matches('#');
     if !digits.is_ascii() {
@@ -277,8 +272,6 @@ fn parse_seed(seed: &str) -> Option<u32> {
     }
 }
 
-/// Normalises what colour dialogs print (`rgb(r,g,b)`, `#rrggbb`, `#rrrrggggbbbb`,
-/// `r,g,b`) to `#rrggbb`.
 fn parse_dialog_color(output: &str) -> Option<String> {
     let text = output.trim();
     let text = text
@@ -313,7 +306,6 @@ fn parse_dialog_color(output: &str) -> Option<String> {
     ))
 }
 
-/// True when [`pick_color`] can show a native dialog on this system.
 pub fn color_dialog_available() -> bool {
     #[cfg(windows)]
     {

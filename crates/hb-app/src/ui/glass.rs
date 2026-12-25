@@ -1,6 +1,3 @@
-//! Frosted glass: the backdrop is blurred once with a dual-Kawase chain on tiny
-//! render targets, so each panel pixel costs a single texture read.
-
 use macroquad::miniquad::{
     self, graphics::raw_gl, Bindings, BlendFactor, BlendState, BlendValue, BufferLayout,
     BufferSource, BufferType, BufferUsage, Equation, PassAction, Pipeline, PipelineParams,
@@ -111,7 +108,6 @@ void main() {
     vec2 n = (q.x > 0.0 && q.y > 0.0) ? normalize(q) : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
     n *= sign(rel);
 
-    // Lens-like bend with a slight color split, only in the band next to the edge.
     float edge = clamp(1.0 + d / 22.0, 0.0, 1.0);
     vec3 col;
     if (edge > 0.0) {
@@ -125,7 +121,6 @@ void main() {
 
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
     col = clamp(mix(vec3(luma), col, 1.55), 0.0, 1.0);
-    // Compress highlights so text stays readable over bright backdrops.
     col *= 1.0 - 0.32 * luma;
     col = mix(col, Tint.rgb, Tint.a);
     col += 0.045;
@@ -134,14 +129,12 @@ void main() {
     float top = 1.0 - t.y;
     col += vec3(0.075, 0.085, 0.11) * (top * top * 0.8 + (1.0 - t.x) * 0.2);
 
-    // Light catches the rim facing the top-left, with a weaker bounce opposite.
     float facing = dot(n, vec2(-0.447, -0.894));
     float rim = 1.0 - smoothstep(0.0, 1.8, abs(d + 1.1));
     float light = max(facing, 0.0) * 0.9 + max(-facing, 0.0) * 0.4 + 0.12;
     col += vec3(0.60, 0.68, 0.82) * rim * light * 0.55;
     col += vec3(0.05, 0.06, 0.08) * edge * edge * edge;
 
-    // Fine static grain hides banding.
     vec3 h = fract(vec3(gl_FragCoord.xyx) * 0.1031);
     h += dot(h, h.yzx + 33.33);
     col += (fract((h.x + h.y) * h.z) - 0.5) * 2.0 / 255.0;
@@ -151,7 +144,6 @@ void main() {
 
 const TINT_ALPHA: f32 = 0.34;
 const SHADOW: f32 = 22.0;
-/// Render target sizes as divisors of the framebuffer; the panel samples `QUARTER`.
 const DIVISORS: [u32; 4] = [2, 4, 8, 16];
 const QUARTER: usize = 1;
 
@@ -247,8 +239,6 @@ struct Resources {
     tried: bool,
     chain: Vec<RenderTarget>,
     size: (u32, u32),
-    /// GL framebuffer ids of `chain`, learnt on the first capture. Asking the driver
-    /// (`glGetIntegerv`) is a synchronous round trip, so it is done once, not per frame.
     target_fbs: Vec<i32>,
     default_fb: Option<i32>,
     last_capture: Option<Instant>,
@@ -336,12 +326,9 @@ fn framebuffer_binding() -> i32 {
     fb
 }
 
-/// Copies what has been drawn so far and blurs it.
 fn capture(res: &mut Resources) {
     let mut gl = unsafe { macroquad::window::get_internal_gl() };
     gl.flush();
-    // Off-screen targets are read back from the driver's framebuffer binding; only the
-    // default framebuffer needs the remembered id (glGetIntegerv is a sync round trip).
     let on_screen = gl.quad_gl.get_active_render_pass().is_none();
     let ctx = gl.quad_context;
     let mut source_fb = if on_screen {
@@ -350,7 +337,6 @@ fn capture(res: &mut Resources) {
         framebuffer_binding()
     };
     let (mut src_w, mut src_h) = (res.size.0 as i32, res.size.1 as i32);
-    // Two linear blits: full size to half, half to quarter.
     for index in 0..=QUARTER {
         let target = &res.chain[index];
         let dst_w = target.texture.width() as i32;
@@ -399,9 +385,6 @@ fn capture(res: &mut Resources) {
     }
 }
 
-/// How stale the blurred backdrop may get. Menus refresh every frame; during a match
-/// the field behind a panel changes slowly, so the capture (flush, two blits and six
-/// blur passes) runs at ~30 Hz, and even less often on a frame carrying a key press.
 fn capture_interval() -> Duration {
     if !crate::latency::in_match() {
         Duration::ZERO
@@ -461,7 +444,6 @@ pub(crate) fn draw(x: f32, y: f32, w: f32, h: f32, radius: f32, tint: Color) -> 
         material.set_uniform("Shadow", shadow);
         material.set_texture("Backdrop", res.chain[QUARTER].texture.clone());
         gl_use_material(material);
-        // The quad grows to make room for the drop shadow.
         draw_rectangle(
             x - shadow,
             y - shadow * 0.7,

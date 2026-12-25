@@ -2808,8 +2808,6 @@ impl Shell {
         }
     }
 
-    /// Non-urgent polling (profiles, plugins, presence...) may wait a couple of frames
-    /// while a match frame is carrying a key press.
     fn defer_background(&self) -> bool {
         self.background_deferred < 2
             && crate::latency::input_frame()
@@ -4685,7 +4683,6 @@ impl Shell {
                         break;
                     }
                 }
-                // Sleeps up to 1 ms, but an input wakes the thread at once.
                 match command_rx.recv_timeout(Duration::from_millis(1)) {
                     Ok(command) => pending = Some(command),
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -5962,7 +5959,6 @@ impl Shell {
         }
     }
 
-    /// Native colour dialog when the system has one, otherwise the preset menu.
     fn choose_ball_color(&mut self) {
         use crate::content::ball_style;
         if ball_style::native_picker_available() {
@@ -6878,7 +6874,6 @@ impl Shell {
                 } else if mode == BallMode::Color
                     && crate::content::local_storage::get("pandaBallColor").is_none()
                 {
-                    // First time in colour mode: ask for the colour right away.
                     self.choose_ball_color();
                 }
             }
@@ -7418,7 +7413,6 @@ impl Shell {
                 }
             }
             Action::RestartApp => {
-                // The new process reads the store as soon as it starts.
                 crate::content::local_storage::flush_pending();
                 match crate::platform::restart_app() {
                     Ok(()) => self.quit_requested = true,

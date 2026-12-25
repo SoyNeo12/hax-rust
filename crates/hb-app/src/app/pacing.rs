@@ -1,20 +1,11 @@
-//! Frame pacing built around input latency.
-//!
-//! The hook runs inside miniquad's loop, after `SwapBuffers` and before OS events
-//! are read, so the order of a frame is: swap, drain GPU, wait, read input,
-//! simulate, draw, swap. Waiting anywhere else makes the input stale.
-
 use macroquad::miniquad::{self, graphics::raw_gl};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// Cap for menus when the user chose "Unlimited": no visible difference, far less CPU/GPU heat.
 const MENU_FPS: u32 = 240;
 const MINIMIZED_IN_ROOM_FPS: u32 = 120;
 const MINIMIZED_FPS: u32 = 30;
-
-/// Final part of each wait that is spun instead of slept, to absorb timer jitter.
 const SPIN: Duration = Duration::from_micros(if cfg!(windows) { 500 } else { 100 });
 
 static PERIOD_NS: AtomicU64 = AtomicU64::new(0);
@@ -28,7 +19,6 @@ pub(crate) fn install() {
     miniquad::set_pre_poll_hook(before_poll);
 }
 
-/// Frames per second to hold; 0 means unlimited.
 pub(crate) fn set_limit(fps: u32) {
     let period = if fps == 0 {
         0
@@ -38,7 +28,6 @@ pub(crate) fn set_limit(fps: u32) {
     PERIOD_NS.store(period, Ordering::Relaxed);
 }
 
-/// When the previous frame finished on the GPU.
 pub(crate) fn presented_at() -> Instant {
     PRESENTED_AT.get().unwrap_or_else(Instant::now)
 }
@@ -82,8 +71,6 @@ fn before_poll() {
         return;
     }
     let now = Instant::now();
-    // Deadlines advance by exact periods so oversleeping does not accumulate;
-    // a late frame restarts the schedule instead of bursting to catch up.
     let deadline = DEADLINE.get().map_or(now, |last| (last + period).max(now));
     let sleep = deadline.saturating_duration_since(now).saturating_sub(SPIN);
     if !sleep.is_zero() {

@@ -496,13 +496,7 @@ fn draw_background(
         arc(-gl, Some(true), rgb(0xe56e56));
     }
 }
-/// Rectangular pitch outline made of four solid bars, centred on the pitch edge.
-///
-/// macroquad's `draw_rectangle_lines` only fills `thickness / 2` of the border and
-/// without antialiasing, so with the simplified-lines pen (1.5 px) the bar was 0.75 px
-/// wide and, depending on camera position and zoom, covered no pixel centre at all:
-/// the walls vanished. Whole-pixel widths and edges snapped to the grid keep the
-/// outline at least one pixel thick and stable while the camera moves.
+
 fn pixel_border(left: f32, top: f32, width: f32, height: f32, pen: f32, color: Color) {
     let thickness = pen.round().max(1.);
     let before = (thickness / 2.).floor();
@@ -608,11 +602,11 @@ fn draw_aura(
     let _ = team;
     circles.fill(cx, cy, radius * 0.96, Color::new(1., 1., 1., 0.07));
     if style == 0 {
-        circles.outline(cx, cy, radius, 1., Color::new(1., 1., 1., 0.3));
+        circles.border(cx, cy, radius, 1., Color::new(1., 1., 1., 0.3));
     } else {
         let t = if reduced { 0. } else { get_time() as f32 };
         let pulse = 0.35 + 0.3 * (t * 6.).sin();
-        circles.outline(
+        circles.border(
             cx,
             cy,
             radius * (1. - 0.25 * pulse),
@@ -772,7 +766,6 @@ impl MatchImages {
             }
         }
 
-        // Texture uploads wait for a frame without a key press.
         let uploads = if crate::latency::input_frame() { 0 } else { 2 };
         for _ in 0..uploads {
             let Some(prepared) = self.prepared_players.pop_front() else {
@@ -1046,7 +1039,6 @@ fn draw_discs(
         }
     }
 
-    // Balls and other discs go first: players are painted on top of them, as in HaxBall.
     for (index, d) in game.discs.iter().enumerate() {
         if matches!(d.kind, DiscKind::Player(_)) {
             continue;
@@ -1080,7 +1072,7 @@ fn draw_discs(
         } else if d.color.a != 0 {
             circles.fill(cx, cy, r, rgba(d.color));
         }
-        circles.outline(cx, cy, r, thick, BLACK);
+        circles.border(cx, cy, r, thick, BLACK);
     }
     for p in &game.players {
         let Some(d) = game.discs.get(p.disc) else {
@@ -1152,7 +1144,7 @@ fn draw_discs(
             && p.kick_cooldown == 0
             && p.kick_burst >= 0;
         if ready || !hide {
-            circles.outline(cx, cy, r, thick, if ready { WHITE } else { BLACK });
+            circles.border(cx, cy, r, thick, if ready { WHITE } else { BLACK });
         }
     }
 }

@@ -1,8 +1,3 @@
-//! Ball appearance: plain disc colour ("Normal"), custom colour, or uploaded image.
-//!
-//! The style is read on every rendered frame, so it is cached and only re-read when
-//! `local_storage::match_image_revision()` changes (any ball key bumps it).
-
 use super::local_storage;
 use macroquad::prelude::Color;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -20,7 +15,6 @@ pub enum BallMode {
 impl BallMode {
     pub const OPTIONS: [Self; 3] = [Self::Color, Self::Image, Self::Normal];
 
-    /// Current mode (cheap enough to call every frame: it reads a cache).
     pub fn load() -> Self {
         style().mode
     }
@@ -51,7 +45,6 @@ impl BallMode {
     }
 }
 
-/// Everything the renderer needs to paint the ball.
 #[derive(Clone, Copy, Debug)]
 pub struct BallStyle {
     pub mode: BallMode,
@@ -67,7 +60,6 @@ fn read_style() -> BallStyle {
     }
 }
 
-/// Cached ball style; refreshed whenever a ball setting changes.
 pub fn style() -> BallStyle {
     let revision = local_storage::match_image_revision();
     let Ok(mut cache) = CACHE.lock() else {
@@ -83,7 +75,6 @@ pub fn style() -> BallStyle {
     }
 }
 
-/// `#rgb`, `#rrggbb` or the same without `#` (any case) -> opaque colour.
 pub fn parse_hex(value: &str) -> Option<Color> {
     let (r, g, b) = parse_rgb(value)?;
     Some(Color::from_rgba(r, g, b, 255))
@@ -106,7 +97,6 @@ fn parse_rgb(value: &str) -> Option<(u8, u8, u8)> {
     Some(((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8))
 }
 
-/// Normalises any accepted spelling to `#rrggbb`.
 pub fn normalize_hex(value: &str) -> Option<String> {
     let (r, g, b) = parse_rgb(value)?;
     Some(format!("#{r:02x}{g:02x}{b:02x}"))
@@ -128,7 +118,6 @@ pub fn set_color(hex: String) {
     }
 }
 
-/// Quick colours offered when the system has no colour dialog.
 pub const PRESETS: [(&str, &str); 12] = [
     ("Blanco", "#ffffff"),
     ("Negro", "#000000"),
@@ -159,13 +148,10 @@ pub enum PickOutcome {
 
 static PICK: Mutex<Option<Receiver<PickOutcome>>> = Mutex::new(None);
 
-/// True when a native colour dialog can be shown on this system.
 pub fn native_picker_available() -> bool {
     crate::platform::color_dialog_available()
 }
 
-/// Opens the system colour dialog on a worker thread so the game loop (and a hosted
-/// room) never freezes while it is open. Returns false if one is already open.
 pub fn request_pick() -> bool {
     let Ok(mut slot) = PICK.lock() else {
         return false;
@@ -191,7 +177,6 @@ pub fn request_pick() -> bool {
     spawned
 }
 
-/// Result of the colour dialog, once the user closed it.
 pub fn poll_pick() -> Option<PickOutcome> {
     let mut slot = PICK.try_lock().ok()?;
     let receiver = slot.as_ref()?;

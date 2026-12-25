@@ -67,8 +67,8 @@ impl Circles {
     pub(super) fn fill(&mut self, x: f32, y: f32, r: f32, color: Color) {
         self.disc.draw(x, y, [r, r], color);
     }
-    pub(super) fn outline(&mut self, x: f32, y: f32, r: f32, pen: f32, color: Color) {
-        self.rim.draw(x, y, [r, r + pen], color);
+    pub(super) fn border(&mut self, x: f32, y: f32, r: f32, pen: f32, color: Color) {
+   	 self.rim.draw(x, y, [(r - pen).max(0.), r], color);
     }
     pub(super) fn midfield(
         &mut self,
