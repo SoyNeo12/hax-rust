@@ -1,6 +1,6 @@
 use hb_net::{CaptchaChallenge, HostEvent, HostOptions, NetError, NetHost};
 pub use hb_proto::host::{HostOut, HostSession};
-use hb_proto::{encode_host_message, HostMessage};
+use hb_proto::{HostMessage, encode_host_message};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -48,7 +48,6 @@ pub struct HostLink {
 }
 
 impl HostLink {
-
     pub fn start(options: HostOptions) -> Self {
         let (command_tx, command_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();

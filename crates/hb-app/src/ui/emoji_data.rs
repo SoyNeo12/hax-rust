@@ -27,4 +27,3 @@ pub fn cell(index: usize) -> (usize, usize, usize) {
         local / GRID * pitch + GUTTER,
     )
 }
-

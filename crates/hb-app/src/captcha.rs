@@ -49,7 +49,6 @@ mod windows_impl {
     use serde_json::Value;
     use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
     use windows::{
-        core::*,
         Win32::{
             Foundation::{E_POINTER, HINSTANCE, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM},
             Graphics::Gdi,
@@ -59,6 +58,7 @@ mod windows_impl {
                 WindowsAndMessaging::{self, MSG, WNDCLASSW},
             },
         },
+        core::*,
     };
 
     use super::{CaptchaSession, Challenge};
@@ -90,7 +90,8 @@ mod windows_impl {
             .duration_since(std::time::UNIX_EPOCH)
             .ok()?
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("panda-hb-webview2-{}-{stamp}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("panda-hb-webview2-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&dir).ok()?;
         Some(dir)
     }
@@ -103,7 +104,9 @@ mod windows_impl {
             let _ = std::fs::remove_dir_all(&legacy);
         }
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            let p = std::path::PathBuf::from(local).join("panda-hb").join("EBWebView");
+            let p = std::path::PathBuf::from(local)
+                .join("panda-hb")
+                .join("EBWebView");
             let _ = std::fs::remove_dir_all(p);
         }
     }
@@ -391,7 +394,10 @@ mod windows_impl {
     }
 
     impl WebView {
-        fn create(parent: Option<HWND>, user_data_dir: Option<std::path::PathBuf>) -> webview2_com::Result<Rc<Self>> {
+        fn create(
+            parent: Option<HWND>,
+            user_data_dir: Option<std::path::PathBuf>,
+        ) -> webview2_com::Result<Rc<Self>> {
             let (parent, frame) = match parent {
                 Some(hwnd) => (hwnd, None),
                 None => {
@@ -673,7 +679,6 @@ mod windows_impl {
         }
 
         fn run(self: Rc<Self>, cancel: Receiver<()>) -> webview2_com::Result<()> {
-
             if let Some(frame) = self.frame.as_ref() {
                 let size = frame.size.get();
                 let screen_w = unsafe {
@@ -748,7 +753,6 @@ mod windows_impl {
                     let _ = self.webview.remove_WebMessageReceived(token);
                 }
             }
-
         }
     }
 
@@ -807,7 +811,6 @@ mod windows_impl {
             _ => unsafe { WindowsAndMessaging::DefWindowProcW(hwnd, msg, _wparam, _lparam) },
         }
     }
-
 }
 
 #[cfg(target_os = "windows")]

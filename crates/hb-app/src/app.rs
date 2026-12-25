@@ -1,7 +1,6 @@
 use macroquad::prelude::*;
 use std::time::{Duration, Instant};
 
-
 mod bench;
 pub(crate) use bench::run as bench_replay;
 mod controls;
@@ -37,7 +36,6 @@ pub(crate) fn window_conf(
 }
 
 pub(crate) fn client_window() -> macroquad::conf::Conf {
-
     let mut conf = window_conf("PandaRust", 1280, 720, 1);
     conf.miniquad_conf.platform.swap_interval = Some(0);
 
@@ -52,10 +50,7 @@ fn raise_timer_resolution() {
     }
 }
 
-pub fn run(
-    profile_rooms: bool,
-    profile_memory: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(profile_rooms: bool, profile_memory: bool) -> Result<(), Box<dyn std::error::Error>> {
     // Must run before any thread is started or the GL context exists.
     crate::platform::tune_process();
     raise_timer_resolution();
@@ -65,7 +60,9 @@ pub fn run(
 
     process_memory::set_enabled(profile_memory);
     if profile_memory {
-        println!("Perfil de memoria activo: muestras del proceso y estado de música cada 5 s; no altera el límite de FPS ni envía datos.");
+        println!(
+            "Perfil de memoria activo: muestras del proceso y estado de música cada 5 s; no altera el límite de FPS ni envía datos."
+        );
         process_memory::sample("before_services");
     }
 
@@ -75,7 +72,9 @@ pub fn run(
     let samples = conf.miniquad_conf.sample_count;
     let mut profile = profile_rooms.then(live_profile::LiveProfile::default);
     if profile_rooms {
-        println!("Perfil de sala activo: muestras de 5 s por roster/estado (ajustes y sala); draw_us mide CPU, GPU sin cronómetro; no se envían datos.");
+        println!(
+            "Perfil de sala activo: muestras de 5 s por roster/estado (ajustes y sala); draw_us mide CPU, GPU sin cronómetro; no se envían datos."
+        );
     }
     macroquad::Window::from_config(conf, async move {
         let ui = Ui::load();
@@ -85,14 +84,29 @@ pub fn run(
         if let Some(mut bootstrap) = crate::content::bootstrap::Bootstrap::start() {
             loop {
                 bootstrap.poll();
-                clear_background(Color::new(0x11 as f32 / 255.0, 0x11 as f32 / 255.0, 0x1b as f32 / 255.0, 1.0));
+                clear_background(Color::new(
+                    0x11 as f32 / 255.0,
+                    0x11 as f32 / 255.0,
+                    0x1b as f32 / 255.0,
+                    1.0,
+                ));
                 let mut hits = Vec::new();
                 let mouse = mouse_position();
-                let mut canvas = crate::ui::screens::Canvas { ui: &ui, hits: &mut hits, mouse, now: macroquad::time::get_time() as f32 };
+                let mut canvas = crate::ui::screens::Canvas {
+                    ui: &ui,
+                    hits: &mut hits,
+                    mouse,
+                    now: macroquad::time::get_time() as f32,
+                };
                 let layout = crate::ui::bootstrap_view::draw(&bootstrap, &mut canvas);
                 if is_mouse_button_pressed(MouseButton::Left) {
                     if let Some(rect) = layout.retry {
-                        if mouse.0 >= rect.x && mouse.0 <= rect.x + rect.w && mouse.1 >= rect.y && mouse.1 <= rect.y + rect.h && bootstrap.failed() {
+                        if mouse.0 >= rect.x
+                            && mouse.0 <= rect.x + rect.w
+                            && mouse.1 >= rect.y
+                            && mouse.1 <= rect.y + rect.h
+                            && bootstrap.failed()
+                        {
                             bootstrap.retry();
                         }
                     }
@@ -124,7 +138,6 @@ pub fn run(
         let mut held = controls::Held::default();
         let mut last = Instant::now();
         loop {
-
             let now = Instant::now();
             let dt = (now - last).as_secs_f64();
             last = now;
@@ -177,7 +190,6 @@ pub fn run(
                 let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
                 shell.click(shift);
                 if double {
-
                     let _ = shell.double_click();
                 }
                 last_click = Some((now, shell.mouse));

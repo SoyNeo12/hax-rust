@@ -10,9 +10,10 @@ pub(crate) fn tune_process() {
     #[cfg(windows)]
     unsafe {
         use windows::Win32::System::Threading::{
-            GetCurrentProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation,
-            ABOVE_NORMAL_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-            PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+            ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess,
+            PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetPriorityClass,
+            SetProcessInformation,
         };
         let process = GetCurrentProcess();
         let _ = SetPriorityClass(process, ABOVE_NORMAL_PRIORITY_CLASS);
@@ -61,7 +62,7 @@ pub fn clipboard_set(text: &str) {
             CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
         };
         use windows::Win32::System::Memory::{
-            GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+            GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
         };
 
         const CF_UNICODETEXT: u32 = 13;
@@ -124,7 +125,9 @@ pub fn clipboard_get() -> Option<String> {
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::HGLOBAL;
-        use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+        use windows::Win32::System::DataExchange::{
+            CloseClipboard, GetClipboardData, OpenClipboard,
+        };
         use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 
         const CF_UNICODETEXT: u32 = 13;
@@ -152,7 +155,10 @@ pub fn clipboard_get() -> Option<String> {
             }
             let len = GlobalSize(mem) / 2;
             let slice = std::slice::from_raw_parts(ptr.cast::<u16>(), len);
-            let units = slice.iter().position(|&u| u == 0).map_or(slice, |p| &slice[..p]);
+            let units = slice
+                .iter()
+                .position(|&u| u == 0)
+                .map_or(slice, |p| &slice[..p]);
             let text = String::from_utf16_lossy(units);
             let _ = GlobalUnlock(mem);
             let _ = CloseClipboard();
@@ -395,7 +401,9 @@ fn dialog(_script: &str, title: &str, save: Option<&str>) -> Option<PathBuf> {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
 
     let mut zenity = Command::new("zenity");
-    zenity.arg("--file-selection").arg(format!("--title={title}"));
+    zenity
+        .arg("--file-selection")
+        .arg(format!("--title={title}"));
     if let Some(name) = save {
         zenity
             .arg("--save")

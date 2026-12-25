@@ -91,7 +91,6 @@ impl Shell {
         }
     }
     pub(super) fn allow_chat(&mut self, actor: u32, message: &str) -> bool {
-
         if self.plugin_host_game().is_none() {
             return true;
         }
@@ -106,4 +105,3 @@ impl Shell {
         !results.contains(&Some(serde_json::Value::Bool(false)))
     }
 }
-

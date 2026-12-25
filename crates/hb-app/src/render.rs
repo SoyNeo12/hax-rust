@@ -14,13 +14,13 @@ use crate::content::{
     image_fit::{ImageFit, ImageKind},
 };
 use crate::ui::{SettingsState, Ui};
-use hb_core::view::{follow, Viewport};
+use hb_core::view::{Viewport, follow};
 use hb_core::{BackgroundKind, DiscKind, Game, Rgba, Stadium, Team, Vec2};
 use macroquad::prelude::*;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::Arc;
 
 pub(crate) const BATCH_VERTICES: usize = 768;
 pub(crate) const BATCH_INDICES: usize = 1536;
@@ -249,17 +249,7 @@ impl MatchView {
                 );
             }
         }
-        draw_discs(
-            ui,
-            game,
-            &cam,
-            w,
-            h,
-            settings,
-            local,
-            &self.images,
-            circles,
-        );
+        draw_discs(ui, game, &cam, w, h, settings, local, &self.images, circles);
         self.nets.draw(&cam, w, h, true);
 
         let pause = confirmed.pause_ticks();
@@ -449,7 +439,11 @@ fn draw_background(
     }
     let grass = bg.kind == BackgroundKind::Grass;
     let col = rgb(if grass { 0xc7e6bd } else { 0xe9cc6e });
-    let pen = if settings.opt_lines { (z * 1.5).max(1.5) } else { z * 3. };
+    let pen = if settings.opt_lines {
+        (z * 1.5).max(1.5)
+    } else {
+        z * 3.
+    };
 
     if settings.opt_lines && corner == 0. {
         pixel_border(left, top, rw, rh, pen, col);
@@ -467,7 +461,6 @@ fn draw_background(
     let radius = bg.kick_off_radius as f32 * z;
     let mut arc = |x: f32, half: Option<bool>, color: Color| {
         if settings.opt_straight && radius > 0. {
-
             draw_line(cx, cy - radius, cx, cy + radius, pen, color);
         } else if radius > 0. {
             circles.midfield(cx, cy, radius, pen, half, color);
@@ -480,7 +473,6 @@ fn draw_background(
         draw_line(cx, top, cx, top + rh, pen, col);
         arc(0., None, col);
     } else {
-
         let period = 30. * z;
         let mut y = top + ((-top / period).floor().max(0.)) * period;
         while y < (top + rh).min(height) {
@@ -739,10 +731,8 @@ impl MatchImages {
             return;
         }
         let visible: Vec<_> = visible_players().collect();
-        let visible_by_id: HashMap<_, _> = visible
-            .iter()
-            .map(|player| (player.id, *player))
-            .collect();
+        let visible_by_id: HashMap<_, _> =
+            visible.iter().map(|player| (player.id, *player)).collect();
         if !changed {
             self.players.retain(|id, cached| {
                 visible_by_id
@@ -836,9 +826,8 @@ impl MatchImages {
                 let remote = if remote_names.is_empty() {
                     HashMap::new()
                 } else {
-                    let raw = local_storage::with_value("pandaRemoteCache", |raw| {
-                        raw.map(str::to_owned)
-                    });
+                    let raw =
+                        local_storage::with_value("pandaRemoteCache", |raw| raw.map(str::to_owned));
                     raw.as_deref()
                         .and_then(|raw| roster_photos(raw, &remote_names).ok())
                         .unwrap_or_default()
@@ -864,7 +853,11 @@ impl MatchImages {
                     let pixels = uri.and_then(|uri| {
                         image_data::fitted_rgba(
                             uri,
-                            if is_local { local_fit } else { ImageFit::default() },
+                            if is_local {
+                                local_fit
+                            } else {
+                                ImageFit::default()
+                            },
                             image_data::FitTextureMode::AvatarDisc,
                         )
                     });
@@ -873,7 +866,7 @@ impl MatchImages {
                 if !worker_cancel.load(Ordering::Relaxed) {
                     let _ = sender.send(prepared);
                 }
-        });
+            });
         if worker.is_err() {
             if let Some(cancel) = self.photo_cancel.take() {
                 cancel.store(true, Ordering::Relaxed);
@@ -976,7 +969,8 @@ fn draw_discs(
     circles: &mut Circles,
 ) {
     let z = camera.zoom as f32;
-    let thick = if settings.opt_lines { z.max(1.0) } else { 2. * z };
+    let thick = 2.0 * z;
+
     let ball_style = crate::content::ball_style::style();
     let (ball_mode, ball_color) = (ball_style.mode, ball_style.color);
     let screen = |p| camera.to_screen(p, width, height);
@@ -1005,15 +999,15 @@ fn draw_discs(
             let size = 13. * z;
             let label_y = cy + 30.5 * z;
             let label_width = ui.width(&player.name, size, false);
-            if intersects_viewport(
-                cx,
-                label_y,
-                label_width * 0.5,
-                size * 1.5,
-                width,
-                height,
-            ) {
-                ui.text(&player.name, cx - label_width * 0.5, label_y, size, WHITE, false);
+            if intersects_viewport(cx, label_y, label_width * 0.5, size * 1.5, width, height) {
+                ui.text(
+                    &player.name,
+                    cx - label_width * 0.5,
+                    label_y,
+                    size,
+                    WHITE,
+                    false,
+                );
             }
         }
     }
@@ -1039,45 +1033,11 @@ fn draw_discs(
         }
     }
 
-    for (index, d) in game.discs.iter().enumerate() {
-        if matches!(d.kind, DiscKind::Player(_)) {
-            continue;
-        }
-        if d.radius < 0. {
-            break;
-        }
-        let (cx, cy) = screen(d.pos);
-        let r = d.radius as f32 * z;
-        if r <= 0. {
-            continue;
-        }
-        let selected = usize::try_from(game.stadium.visual_ball_disc) == Ok(index);
-        if selected {
-            use crate::content::ball_style::BallMode;
-            match ball_mode {
-                BallMode::Color => circles.fill(cx, cy, r, ball_color),
-                BallMode::Image => {
-                    if let Some(tex) = images.ball.as_ref() {
-                        sprite(tex, cx, cy, r);
-                    } else if d.color.a != 0 {
-                        circles.fill(cx, cy, r, rgba(d.color));
-                    }
-                }
-                BallMode::Normal => {
-                    if d.color.a != 0 {
-                        circles.fill(cx, cy, r, rgba(d.color));
-                    }
-                }
-            }
-        } else if d.color.a != 0 {
-            circles.fill(cx, cy, r, rgba(d.color));
-        }
-        circles.border(cx, cy, r, thick, BLACK);
-    }
     for p in &game.players {
         let Some(d) = game.discs.get(p.disc) else {
             continue;
         };
+
         let r = d.radius as f32 * z;
         if r <= 0. {
             continue;
@@ -1146,5 +1106,41 @@ fn draw_discs(
         if ready || !hide {
             circles.border(cx, cy, r, thick, if ready { WHITE } else { BLACK });
         }
+    }
+
+    for (index, d) in game.discs.iter().enumerate() {
+        if matches!(d.kind, DiscKind::Player(_)) {
+            continue;
+        }
+        if d.radius < 0. {
+            break;
+        }
+        let (cx, cy) = screen(d.pos);
+        let r = d.radius as f32 * z;
+        if r <= 0. {
+            continue;
+        }
+        let selected = usize::try_from(game.stadium.visual_ball_disc) == Ok(index);
+        if selected {
+            use crate::content::ball_style::BallMode;
+            match ball_mode {
+                BallMode::Color => draw_circle(cx, cy, r, ball_color),
+                BallMode::Image => {
+                    if let Some(tex) = images.ball.as_ref() {
+                        sprite(tex, cx, cy, r);
+                    } else if d.color.a != 0 {
+                        draw_circle(cx, cy, r, rgba(d.color));
+                    }
+                }
+                BallMode::Normal => {
+                    if d.color.a != 0 {
+                        draw_circle(cx, cy, r, rgba(d.color));
+                    }
+                }
+            }
+        } else if d.color.a != 0 {
+            draw_circle(cx, cy, r, rgba(d.color));
+        }
+        draw_circle_lines(cx, cy, r, thick, BLACK);
     }
 }

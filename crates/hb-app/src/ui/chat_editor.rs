@@ -244,4 +244,3 @@ impl Editor {
         std::mem::take(&mut self.text)
     }
 }
-

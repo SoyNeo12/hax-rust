@@ -1,7 +1,7 @@
 use super::chat::Kind;
 use macroquad::prelude::Color;
 use std::ops::{Deref, Range};
-use unicode_linebreak::{linebreaks, BreakOpportunity};
+use unicode_linebreak::{BreakOpportunity, linebreaks};
 
 pub struct ChatLine {
     pub(super) kind: Kind,
@@ -58,11 +58,7 @@ impl Metrics {
         }
     }
     pub fn pad_y(self) -> f32 {
-        if self.density == 2 {
-            4.
-        } else {
-            0.
-        }
+        if self.density == 2 { 4. } else { 0. }
     }
 
     pub fn gap(self) -> f32 {
@@ -87,7 +83,6 @@ fn collapse(text: &str) -> String {
     let mut out = String::new();
     let mut space = false;
     for c in text.chars() {
-
         if matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c') {
             space = !out.is_empty();
         } else {
@@ -401,4 +396,3 @@ impl Log {
         true
     }
 }
-

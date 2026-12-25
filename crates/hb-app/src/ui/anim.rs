@@ -112,4 +112,3 @@ pub fn toggle(key: u64, on: bool) -> f32 {
 pub fn enter(name: &str, distance: f32) -> f32 {
     ((1.0 - to(key(name), 0.0, 1.0, 14.0)) * distance).round()
 }
-

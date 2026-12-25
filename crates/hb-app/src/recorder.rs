@@ -1,6 +1,6 @@
 use hb_proto::{
-    replay::{write_replay_event, write_replay_stream},
     GoalMarker, LiveEvent, RoomState, Writer,
+    replay::{write_replay_event, write_replay_stream},
 };
 use std::{
     fs::File,
@@ -84,7 +84,6 @@ impl FinishedRecording {
         file.rewind()?;
         write_replay_stream(out, 3, self.frames, &r.goals, &r.room, file)
     }
-
 }
 
 pub fn save_replay(replay: &mut FinishedRecording) -> Result<PathBuf, String> {
@@ -132,4 +131,3 @@ fn civil_from_timestamp(seconds: i64) -> (i64, u32, u32, u32, u32) {
         ((daytime % 3600) / 60) as u32,
     )
 }
-

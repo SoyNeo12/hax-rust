@@ -262,4 +262,3 @@ pub fn offset(code: &str) -> (f32, f32) {
         .map(|i| (FLAGS[i].1, FLAGS[i].2))
         .unwrap_or(DEFAULT_FLAG)
 }
-

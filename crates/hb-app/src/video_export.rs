@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 mod plan;
 use hb_core::view::Viewport;
-use plan::{Plan, FPS};
+use plan::{FPS, Plan};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use ff::Rational;
 use ff::codec;
 use ff::util::format::Pixel;
-use ff::Rational;
 use ffmpeg_next as ff;
 use hb_core::Game;
 use hb_proto::ReplayData;
@@ -247,7 +247,6 @@ pub struct VideoExport {
 }
 
 impl VideoExport {
-
     pub fn new(
         replay: Arc<ReplayData>,
         settings: &SettingsState,
@@ -460,4 +459,3 @@ fn civil_from_timestamp(seconds: i64) -> (i64, u32, u32, u32, u32) {
         ((daytime % 3600) / 60) as u32,
     )
 }
-
