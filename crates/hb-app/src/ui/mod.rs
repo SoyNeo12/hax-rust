@@ -1915,7 +1915,9 @@ impl Shell {
                                 }
                                 self.toast("Estadio guardado");
                             }
-                            Err(_) => self.toast("No se pudo guardar el estadio"),
+                            Err(error) => {
+                                self.toast(format!("No se pudo guardar el estadio: {error}"))
+                            }
                         }
                     }
                 }

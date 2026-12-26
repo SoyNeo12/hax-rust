@@ -2,6 +2,7 @@ use super::{paint, screens::Canvas, theme, Action, Hit, HitButton, Shell, WheelA
 use hb_core::Team;
 use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation, PipelineParams};
 use macroquad::prelude::*;
+use std::cell::OnceCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub(super) fn row_step(density: usize) -> f32 {
@@ -47,7 +48,6 @@ void main() {
 }
 "#;
 
-#[derive(Clone)]
 struct Blend {
     paint: Material,
     show: Material,
@@ -86,9 +86,12 @@ impl Blend {
     }
 }
 
+thread_local! {
+    static BLEND: OnceCell<Option<&'static Blend>> = const { OnceCell::new() };
+}
+
 #[derive(Default)]
 pub(super) struct RoomPanel {
-    blend: Option<Option<Blend>>,
     surface: Option<RenderTarget>,
     size: (u32, u32),
     key: Option<u64>,
@@ -182,7 +185,9 @@ pub(super) fn draw(s: &Shell, c: &mut Canvas) {
         (r.h * scale).round().max(1.) as u32,
     );
     let mouse = vec2(c.mouse.0 - r.x, c.mouse.1 - r.y);
-    let blend = cache.blend.get_or_insert_with(Blend::new).clone();
+    let blend = BLEND.with(|blend| {
+        *blend.get_or_init(|| Blend::new().map(|blend| &*Box::leak(Box::new(blend))))
+    });
     let frosted = blend.is_some() && super::glass::available();
     let mut hasher = DefaultHasher::new();
     (stamp(s, r, cache.first), super::glass::enabled(), frosted).hash(&mut hasher);

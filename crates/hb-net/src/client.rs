@@ -18,6 +18,10 @@ use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, Input, Output, Rtc};
 
 const SIGNAL_URL: &str = "wss://p2p.haxball.com/client";
+const SIGNAL_ATTEMPTS: u8 = 3;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const LOAD_TIMEOUT: Duration = Duration::from_secs(45);
+const PEER_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug)]
 pub struct JoinOptions {
@@ -45,7 +49,7 @@ impl JoinOptions {
             country: "es".into(),
             recaptcha: String::new(),
             auth_key: None,
-            answer_timeout: Duration::from_secs(20),
+            answer_timeout: Duration::from_secs(30),
         }
     }
 }
@@ -312,13 +316,27 @@ impl NetClient {
         admit(
             &options.recaptcha,
             |token| {
-                let (socket, candidates) = transport::udp()?;
                 let mut url = format!("{SIGNAL_URL}?id={}", urlencode(&options.room_id));
                 if let Some(token) = token {
                     url.push_str("&token=");
                     url.push_str(&urlencode(token));
                 }
-                Self::connect_with_retry(options, &url, socket, candidates, &mut wait)
+                let mut attempt = 1;
+                loop {
+                    let (socket, candidates) = transport::udp()?;
+                    let result =
+                        Self::connect_with_retry(options, &url, socket, candidates, &mut wait);
+                    let dropped = match &result {
+                        Err(NetError::Closed(reason)) => reason.starts_with("signalling"),
+                        Err(NetError::Websocket(_)) => true,
+                        _ => false,
+                    };
+                    if !dropped || token.is_some() || attempt == SIGNAL_ATTEMPTS {
+                        return result;
+                    }
+                    thread::sleep(Duration::from_millis(500 * u64::from(attempt)));
+                    attempt += 1;
+                }
             },
             |answer| Ok(HaxballApi::new().client_token(&options.room_id, answer)?),
         )
@@ -417,6 +435,7 @@ impl NetClient {
                             .ok_or_else(|| NetError::Rtc("no pending offer".into()))?;
                         self.rtc.sdp_api().accept_answer(pending, answer)?;
                         self.add_candidates(&candidates);
+                        self.last_rx = Instant::now();
                         return Ok(());
                     }
                     Ok(SignalFrame::IceCandidate(candidate)) => {
@@ -597,7 +616,14 @@ impl NetClient {
             }
         }
 
-        if !self.closed && self.last_rx.elapsed() >= Duration::from_secs(10) {
+        let limit = if !self.connected {
+            CONNECT_TIMEOUT
+        } else if self.local_id.is_none() {
+            LOAD_TIMEOUT
+        } else {
+            PEER_TIMEOUT
+        };
+        if !self.closed && self.pending_offer.is_none() && self.last_rx.elapsed() >= limit {
             return Err(NetError::Timeout("the peer"));
         }
         Ok(())

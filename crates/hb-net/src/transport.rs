@@ -105,7 +105,7 @@ impl Outbox {
         mut write: impl FnMut(usize, &[u8]) -> Result<bool, NetError>,
     ) -> Result<(), NetError> {
         while let Some((i, data, at)) = self.pending.front() {
-            if at.elapsed() >= Duration::from_secs(10) {
+            if at.elapsed() >= Duration::from_secs(20) {
                 return Err(NetError::Timeout("a writable data channel"));
             }
             if !write(*i, data)? {

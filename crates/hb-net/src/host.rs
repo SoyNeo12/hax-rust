@@ -16,6 +16,10 @@ use str0m::channel::ChannelId;
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, Input, Output, Rtc};
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const LOAD_TIMEOUT: Duration = Duration::from_secs(45);
+const PEER_TIMEOUT: Duration = Duration::from_secs(15);
+
 #[derive(Clone, Debug)]
 pub struct HostOptions {
 
@@ -69,6 +73,7 @@ struct Peer {
     fingerprint: Vec<u8>,
     srflx: HashSet<IpAddr>,
     connected: bool,
+    ready: bool,
     last_rx: Instant,
     outbox: Outbox,
     closing: Option<Instant>,
@@ -405,6 +410,7 @@ impl NetHost {
                 fingerprint,
                 srflx,
                 connected: false,
+                ready: false,
                 outbox: Default::default(),
                 closing: None,
                 last_rx: now,
@@ -515,6 +521,7 @@ impl NetHost {
                             {
                                 peer.last_rx = Instant::now();
                                 if let Ok(message) = decode_client_message(&data.data) {
+                                    peer.ready |= matches!(message, ClientMessage::Ping { .. });
                                     events.push(HostEvent::PeerMessage {
                                         client_id: id,
                                         message,
@@ -541,8 +548,17 @@ impl NetHost {
                 {
                     closed.push(id);
                 }
-            } else if now.duration_since(peer.last_rx) >= Duration::from_secs(10) {
-                closed.push(id);
+            } else {
+                let limit = if !peer.connected {
+                    CONNECT_TIMEOUT
+                } else if !peer.ready {
+                    LOAD_TIMEOUT
+                } else {
+                    PEER_TIMEOUT
+                };
+                if now.duration_since(peer.last_rx) >= limit {
+                    closed.push(id);
+                }
             }
             if now >= peer.next_timeout {
                 if peer.rtc.handle_input(Input::Timeout(now)).is_err() {

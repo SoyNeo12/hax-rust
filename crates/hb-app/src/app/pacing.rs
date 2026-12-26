@@ -9,6 +9,7 @@ const MINIMIZED_FPS: u32 = 30;
 const SPIN: Duration = Duration::from_micros(if cfg!(windows) { 500 } else { 100 });
 
 static PERIOD_NS: AtomicU64 = AtomicU64::new(0);
+static FINISH_NS: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -30,6 +31,10 @@ pub(crate) fn set_limit(fps: u32) {
 
 pub(crate) fn presented_at() -> Instant {
     PRESENTED_AT.get().unwrap_or_else(Instant::now)
+}
+
+pub(crate) fn finish_wait() -> Duration {
+    Duration::from_nanos(FINISH_NS.load(Ordering::Relaxed))
 }
 
 pub(crate) fn effective_limit(
@@ -62,8 +67,11 @@ pub(crate) fn effective_limit(
 }
 
 fn before_poll() {
+    let started = Instant::now();
     unsafe { raw_gl::glFinish() };
-    PRESENTED_AT.set(Some(Instant::now()));
+    let finished = Instant::now();
+    FINISH_NS.store((finished - started).as_nanos() as u64, Ordering::Relaxed);
+    PRESENTED_AT.set(Some(finished));
 
     let period = Duration::from_nanos(PERIOD_NS.load(Ordering::Relaxed));
     if period.is_zero() {

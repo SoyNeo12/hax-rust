@@ -72,6 +72,7 @@ pub(super) struct LiveProfile {
     started: Option<Instant>,
     intervals: Vec<Duration>,
     totals: [Duration; 4],
+    finish_total: Duration,
     displayed_fps_min: Option<f32>,
 }
 impl LiveProfile {
@@ -117,6 +118,7 @@ impl LiveProfile {
             self.started = Some(end + Duration::from_secs(1));
             self.intervals.clear();
             self.totals = [Duration::ZERO; 4];
+            self.finish_total = Duration::ZERO;
             self.displayed_fps_min = None;
             return;
         }
@@ -134,6 +136,7 @@ impl LiveProfile {
             );
         }
         self.intervals.push(end - start);
+        self.finish_total += super::pacing::finish_wait();
         for (sum, dt) in
             self.totals
                 .iter_mut()
@@ -164,6 +167,7 @@ impl LiveProfile {
             dashboard,
             ..
         } = scene;
+        let gl_finish = self.finish_total.as_secs_f64() * 1e6 / n as f64;
         let map = hb_proto::replay::stadium_checksum(&game.stadium);
         let fps = n as f64 / wall.as_secs_f64();
         let p95_ms = p95.as_secs_f64() * 1e3;
@@ -174,11 +178,12 @@ impl LiveProfile {
         );
         println!("room_profile role={role} map={map:08X} playing={players} spectators={spectators} wall_segments={wall_segments} wall_chords={wall_chords} settings={settings} dashboard={dashboard} config={config:016X} \
                   size={w}x{h} dpr={dpr:.2} msaa={msaa} cap={cap} n={n} fps={fps:.1} hud_min_fps={displayed_fps_min} frame_p95_ms={p95_ms:.3} \
-                  input_us={input:.2} update_us={update:.2} draw_us={draw:.2} gpu_timing=unavailable swap_wait_us={swap:.2}");
+                  input_us={input:.2} update_us={update:.2} draw_us={draw:.2} gpu_timing=unavailable swap_wait_us={swap:.2} gl_finish_us={gl_finish:.2}");
         super::process_memory::sample("live_match");
         self.started = None;
         self.intervals.clear();
         self.totals = [Duration::ZERO; 4];
+        self.finish_total = Duration::ZERO;
         self.displayed_fps_min = None;
     }
 }

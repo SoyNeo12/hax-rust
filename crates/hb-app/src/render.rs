@@ -1104,7 +1104,8 @@ fn draw_discs(
             && p.kick_cooldown == 0
             && p.kick_burst >= 0;
         if ready || !hide {
-            circles.border(cx, cy, r, thick, if ready { WHITE } else { BLACK });
+            let ink = if ready { WHITE } else { BLACK };
+            circles.border(cx, cy, (r - thick * 0.5).max(0.), thick, ink);
         }
     }
 
@@ -1141,6 +1142,6 @@ fn draw_discs(
         } else if d.color.a != 0 {
             draw_circle(cx, cy, r, rgba(d.color));
         }
-        draw_circle_lines(cx, cy, r, thick, BLACK);
+        draw_circle_lines(cx, cy, (r - thick * 0.5).max(0.), thick, BLACK);
     }
 }
