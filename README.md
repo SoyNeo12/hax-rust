@@ -32,6 +32,7 @@ Hace falta Rust. La primera vez, `--deps` instala las librerías del sistema
 
 ```sh
 ./tools/build-linux.sh --deps
+cargo run --release --locked -p hb-app
 ```
 
 El paquete queda en `target/dist`. El FFmpeg es el del sistema.
