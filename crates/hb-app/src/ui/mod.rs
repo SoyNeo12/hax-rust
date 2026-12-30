@@ -629,6 +629,8 @@ pub enum Action {
     RoomKick(u32),
     ConfirmKick,
     ToggleKickBan,
+    RoomQuickKick(u32),
+    RoomQuickBan(u32),
     RoomPlayerMenu(u32),
     RoomRow(u32),
     RoomDrop(Team),
@@ -5812,8 +5814,11 @@ impl Shell {
 
                     None => format!("{name} has left"),
                     Some(reason) => {
-                        let mut message =
-                            format!("{name} was {}", if banned { "banned" } else { "kicked" });
+                        let by = self.player_name(actor);
+                        let mut message = format!(
+                            "{name} was {} by {by}",
+                            if banned { "banned" } else { "kicked" }
+                        );
                         if !reason.is_empty() {
                             message.push_str(&format!(" ({reason})"));
                         }
@@ -5884,9 +5889,6 @@ impl Shell {
                 });
             }
             LiveEvent::AutoTeam => {}
-            LiveEvent::PlayerCountry { .. } => {
-                self.push_notice(format!("{} changed their avatar.", self.player_name(actor)));
-            }
             LiveEvent::TeamColors { .. } => {}
             LiveEvent::KickRate { min, rate, max } => {
                 self.push_notice(format!(
@@ -5897,6 +5899,7 @@ impl Shell {
             LiveEvent::Avatar { .. }
             | LiveEvent::Raw { .. }
             | LiveEvent::PlayerInput { .. }
+            | LiveEvent::PlayerCountry { .. }
             | LiveEvent::PlayerAvatar { .. }
             | LiveEvent::PingList { .. }
             | LiveEvent::PlayerOrder { .. }
@@ -7224,6 +7227,12 @@ impl Shell {
             }
             Action::ToggleKickBan => {
                 self.kick.ban = !self.kick.ban;
+            }
+            Action::RoomQuickKick(id) => {
+                self.kick_player(id, None, false);
+            }
+            Action::RoomQuickBan(id) => {
+                self.kick_player(id, None, true);
             }
             Action::RoomPlayerMenu(id) => {
                 self.room_player = Some(id);

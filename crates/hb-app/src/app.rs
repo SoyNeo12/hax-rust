@@ -77,6 +77,8 @@ pub fn run(profile_rooms: bool, profile_memory: bool) -> Result<(), Box<dyn std:
         );
     }
     macroquad::Window::from_config(conf, async move {
+        #[cfg(target_os = "linux")]
+        crate::platform::install_x11_error_handler();
         let ui = Ui::load();
         if profile_memory {
             process_memory::sample("ui_loaded");
@@ -329,11 +331,15 @@ fn handle_input(shell: &mut Shell, ui: &crate::ui::paint::Ui) {
             || (is_key_pressed(KeyCode::X) && shell.match_chat_shortcut("cut"))
             || (is_key_pressed(KeyCode::V) && shell.match_chat_shortcut("paste")));
     let plugin_modifier = ctrl && shell.plugins.visible && !text_field;
-    if ctrl && is_key_pressed(KeyCode::V) && !text_field {
+    if ctrl
+        && is_key_pressed(KeyCode::V)
+        && !text_field
+        && matches!(shell.focus, Focus::AuthKey | Focus::AuthName)
+    {
         if let Some(text) = crate::platform::clipboard_get() {
             if shell.focus == Focus::AuthKey {
                 shell.auth_paste(&text);
-            } else if shell.focus == Focus::AuthName {
+            } else {
                 shell.auth_name_paste(&text);
             }
         }

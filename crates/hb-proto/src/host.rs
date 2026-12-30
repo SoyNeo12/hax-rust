@@ -440,7 +440,12 @@ impl HostSession {
             .iter()
             .map(|player| self.players.get(&player.id).map(|p| p.ping).unwrap_or(0))
             .collect();
-        self.schedule(game, LiveEvent::PingList { values }, 0, self.frame, false)
+        let event = LiveEvent::PingList { values };
+        sim::apply_event(game, 0, &event);
+        vec![HostOut::Broadcast {
+            channel: 0,
+            data: encode_host_message(&HostMessage::Event(event)).unwrap_or_default(),
+        }]
     }
 
     pub fn full_state(&mut self, game: &Game, local_id: u32) -> Vec<u8> {

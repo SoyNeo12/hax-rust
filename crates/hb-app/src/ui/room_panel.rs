@@ -653,11 +653,15 @@ fn teams(s: &Shell, c: &mut Canvas, r: Rect, first: [usize; 3], admin: bool) {
             } else {
                 s.profiles.room_tag(&p.name)
             };
+            if row % 2 == 1 {
+                c.ui.fill_round(x, y, w, rh, 7., palette.accent(0.035));
+            }
             if let Some(tag) = tag {
                 super::settings_view::paint_name_tag(c.ui, Rect::new(x, y, w, rh), tag);
             }
             if c.hovered(x, y, w, rh) {
-                c.ui.fill_round(x, y, w, rh, 7., palette.accent(0.10));
+                c.ui.fill_round(x, y, w, rh, 7., palette.accent(0.12));
+                c.ui.stroke_round(x, y, w, rh, 7., 1., palette.accent(0.28));
             }
             let flag = p
                 .country
@@ -672,10 +676,16 @@ fn teams(s: &Shell, c: &mut Canvas, r: Rect, first: [usize; 3], admin: bool) {
             .unwrap_or_else(|| i64::from(p.ping))
             .to_string();
             let pw = c.ui.width(&ping, font, false);
+            let bold = p.is_admin || Some(p.id) == s.local;
             let name_x = x + 23.;
+            let show_actions = admin && Some(p.id) != s.local && !p.is_admin;
+            let (bw, gap) = (16., 3.);
+            let actions_w = if show_actions { bw * 2. + gap + 4. } else { 0. };
+            let ping_x = x + w - 4. - pw.max(30.);
+            let name_w = (ping_x - actions_w - name_x - 2.).max(0.);
             label(
                 c,
-                Rect::new(name_x, y, (w - 27. - pw.max(30.)).max(0.), rh),
+                Rect::new(name_x, y, name_w, rh),
                 &p.name,
                 font,
                 if p.is_admin {
@@ -683,8 +693,33 @@ fn teams(s: &Shell, c: &mut Canvas, r: Rect, first: [usize; 3], admin: bool) {
                 } else {
                     palette.TEXT
                 },
-                false,
+                bold,
             );
+            if show_actions {
+                let by = y + ((rh - 14.) / 2.).floor();
+                let kx = (name_x + c.ui.width(&p.name, font, false) + 4.).min(ping_x - actions_w);
+                for (i, (label_text, action, color)) in [
+                    ("K", Action::RoomQuickKick(p.id), palette.RED_A),
+                    ("B", Action::RoomQuickBan(p.id), palette.RED_B),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let bx = kx + i as f32 * (bw + gap);
+                    let hover = c.hovered(bx, by, bw, 14.);
+                    c.ui.fill_round(
+                        bx,
+                        by,
+                        bw,
+                        14.,
+                        4.,
+                        if hover { palette.with_alpha(color, 0.34) } else { palette.with_alpha(color, 0.16) },
+                    );
+                    c.ui.stroke_round(bx, by, bw, 14., 4., 1., palette.with_alpha(color, if hover { 0.85 } else { 0.45 }));
+                    c.ui.text_centered(label_text, bx + bw / 2., paint::baseline(by, 14., 10.), 10., color, true);
+                    c.hit(bx, by, bw, 14., action);
+                }
+            }
             c.ui.text(
                 &ping,
                 x + w - 4. - pw,

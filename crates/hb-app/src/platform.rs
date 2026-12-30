@@ -1,6 +1,4 @@
 use std::io;
-#[cfg(not(windows))]
-use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
 #[cfg(not(windows))]
@@ -40,6 +38,66 @@ pub(crate) fn tune_process() {
                 std::env::set_var(name, value);
             }
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn install_x11_error_handler() {
+    use std::ffi::{c_char, c_int, c_void};
+    use std::os::raw::c_ulong;
+    use std::sync::OnceLock;
+
+    #[repr(C)]
+    struct ErrorEvent {
+        _type: c_int,
+        _display: *mut c_void,
+        _resourceid: c_ulong,
+        _serial: c_ulong,
+        error_code: u8,
+        _request_code: u8,
+        _minor_code: u8,
+    }
+
+    type ErrorHandler = unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int;
+
+    static DEFAULT: OnceLock<Option<ErrorHandler>> = OnceLock::new();
+
+    unsafe extern "C" fn handler(display: *mut c_void, event: *mut c_void) -> c_int {
+        let error = &*(event as *const ErrorEvent);
+        if error.error_code == 3 || error.error_code == 9 {
+            return 0;
+        }
+        if let Some(default) = DEFAULT.get().copied().flatten() {
+            return default(display, event);
+        }
+        0
+    }
+
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+
+    unsafe {
+        let lib = dlopen(b"libX11.so.6\0".as_ptr().cast(), 1);
+        if lib.is_null() {
+            return;
+        }
+        let set = dlsym(lib, b"XSetErrorHandler\0".as_ptr().cast());
+        let default = dlsym(lib, b"_XDefaultError\0".as_ptr().cast());
+        if set.is_null() {
+            return;
+        }
+        DEFAULT.get_or_init(|| {
+            if default.is_null() {
+                None
+            } else {
+                Some(std::mem::transmute::<*mut c_void, ErrorHandler>(default))
+            }
+        });
+        let set: unsafe extern "C" fn(Option<ErrorHandler>) -> ErrorHandler =
+            std::mem::transmute(set);
+        set(Some(handler));
     }
 }
 
@@ -97,27 +155,7 @@ pub fn clipboard_set(text: &str) {
     }
     #[cfg(not(windows))]
     {
-        for (program, args) in [
-            ("wl-copy", [].as_slice()),
-            ("xclip", ["-selection", "clipboard"].as_slice()),
-            ("xsel", ["--clipboard", "--input"].as_slice()),
-        ] {
-            let mut command = Command::new(program);
-            command
-                .args(args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            let Ok(mut child) = command.spawn() else {
-                continue;
-            };
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(text.as_bytes());
-            }
-            if child.wait().is_ok_and(|s| s.success()) {
-                return;
-            }
-        }
+        clipboard::set(text);
     }
 }
 
@@ -166,25 +204,129 @@ pub fn clipboard_get() -> Option<String> {
         }
     }
     #[cfg(not(windows))]
-    {
-        for (program, args) in [
-            ("wl-paste", ["--no-newline"].as_slice()),
-            ("xclip", ["-selection", "clipboard", "-o"].as_slice()),
-            ("xsel", ["--clipboard", "--output"].as_slice()),
-        ] {
-            let output = Command::new(program)
+    clipboard::get()
+}
+
+#[cfg(not(windows))]
+mod clipboard {
+    use std::io::Read;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    const CHILD_TIMEOUT: Duration = Duration::from_millis(800);
+
+    static CACHE: OnceLock<Mutex<String>> = OnceLock::new();
+
+    fn cache() -> &'static Mutex<String> {
+        CACHE.get_or_init(|| Mutex::new(String::new()))
+    }
+
+    fn init() {
+        static START: OnceLock<()> = OnceLock::new();
+        START.get_or_init(|| {
+            std::thread::Builder::new()
+                .name("hb-clipboard".into())
+                .spawn(|| loop {
+                    if let Some(text) = read_system() {
+                        if let Ok(mut slot) = cache().lock() {
+                            if *slot != text {
+                                *slot = text;
+                            }
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                })
+                .expect("spawn clipboard thread");
+        });
+    }
+
+    pub fn get() -> Option<String> {
+        init();
+        cache().lock().ok().and_then(|s| {
+            if s.is_empty() {
+                None
+            } else {
+                Some(s.clone())
+            }
+        })
+    }
+
+    pub fn set(text: &str) {
+        init();
+        if let Ok(mut slot) = cache().lock() {
+            slot.clear();
+            slot.push_str(text);
+        }
+        macroquad::miniquad::window::clipboard_set(text);
+    }
+
+
+    fn wayland() -> bool {
+        std::env::var_os("WAYLAND_DISPLAY").is_some()
+    }
+
+    fn read_system() -> Option<String> {
+        let commands: &[(&str, &[&str])] = if wayland() {
+            &[
+                ("wl-paste", &["--no-newline"]),
+                ("xclip", &["-selection", "clipboard", "-o"]),
+                ("xsel", &["--clipboard", "--output"]),
+            ]
+        } else {
+            &[
+                ("xclip", &["-selection", "clipboard", "-o"]),
+                ("xsel", &["--clipboard", "--output"]),
+            ]
+        };
+        for &(program, args) in commands {
+            let mut command = Command::new(program);
+            command
                 .args(args)
                 .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output();
-            let Ok(output) = output else {
-                continue;
-            };
-            if output.status.success() {
-                return Some(String::from_utf8_lossy(&output.stdout).into_owned());
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            if let Some(output) = output_limited(&mut command, CHILD_TIMEOUT) {
+                return Some(String::from_utf8_lossy(&output).into_owned());
             }
         }
         None
+    }
+
+    fn output_limited(command: &mut Command, timeout: Duration) -> Option<Vec<u8>> {
+        let mut child = command.spawn().ok()?;
+        let stdout = child.stdout.take();
+        let reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = stdout {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        });
+        if !wait_limited(&mut child, timeout) {
+            let _ = reader.join();
+            return None;
+        }
+        let ok = child.wait().ok().is_some_and(|s| s.success());
+        let buf = reader.join().ok()?;
+        if ok { Some(buf) } else { None }
+    }
+
+    fn wait_limited(child: &mut Child, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => return true,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+            }
+        }
     }
 }
 

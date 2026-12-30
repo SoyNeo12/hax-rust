@@ -1167,22 +1167,39 @@ pub(super) fn replay_overlay(shell: &mut Shell, c: &mut Canvas) {
 
 fn draw_score_bar(c: &mut Canvas, game: &Game) {
     let p = theme::get();
-    let w = 226.;
-    let h = 38.;
+    let w = 264.;
+    let h = 42.;
 
     let x = ((c.width() - w) / 2.).max(4.);
     let y = if c.width() < 705. { 51. } else { 10. };
-    c.ui.fill_round(x, y, w, h, 10., p.strong(0.94));
-    c.ui.stroke_round(x, y, w, h, 10., 1., p.with_alpha(p.TEXT_HEAD, 0.19));
+    c.ui.fill_linear_grad_round(
+        x,
+        y,
+        w,
+        h,
+        12.,
+        180.,
+        p.strong(0.97),
+        p.with_alpha(p.PANEL_B, 0.96),
+    );
+    c.ui.stroke_round(x, y, w, h, 12., 1., p.accent(0.32));
+    c.ui.fill_round(
+        x + 10.,
+        y + 3.,
+        w - 20.,
+        1.,
+        0.5,
+        p.with_alpha(p.TEXT_HEAD, 0.08),
+    );
     for (offset, label, score, color) in [
         (0., "RED", game.score_red, p.TEAM_RED_TEXT),
-        (70., "BLUE", game.score_blue, p.TEAM_BLUE_TEXT),
+        (72., "BLUE", game.score_blue, p.TEAM_BLUE_TEXT),
     ] {
         let bx = x + offset;
-        c.ui.fill_round(bx + 8., y + 8., 3., h - 16., 1.5, color);
+        c.ui.fill_round(bx + 8., y + 7., 4., h - 14., 2., color);
         c.ui.text(
             label,
-            bx + 16.,
+            bx + 18.,
             paint::baseline(y, h, 10.),
             10.,
             color,
@@ -1190,43 +1207,61 @@ fn draw_score_bar(c: &mut Canvas, game: &Game) {
         );
         c.ui.text_centered(
             &score.to_string(),
-            bx + 56.,
-            paint::baseline(y, h, 20.),
-            20.,
+            bx + 58.,
+            paint::baseline(y, h, 21.),
+            21.,
             p.TEXT_HEAD,
             true,
         );
     }
     c.ui.fill_rect(
-        x + 142.,
-        y + 8.,
+        x + 144.,
+        y + 9.,
         1.,
-        h - 16.,
-        p.with_alpha(p.TEXT_HEAD, 0.20),
+        h - 18.,
+        p.with_alpha(p.TEXT_HEAD, 0.18),
     );
     let elapsed = game.time.max(0.0) as i64;
     let limit = game.time_limit_minutes as i64 * 60;
-    let overtime = limit != 0 && elapsed > limit;
-    let warn = limit != 0 && elapsed < limit && elapsed > limit - 30;
+    let overtime = limit != 0 && game.time >= limit as f64;
+    let warn = limit != 0 && !overtime && elapsed > limit - 30;
     let ink = if warn && (anim::reduced() || (c.now / 0.3) as i32 % 2 == 0) {
         p.TEAM_RED_TEXT
     } else {
         p.TEXT_HEAD
     };
-    let clock = if overtime {
-        "OVERTIME".into()
+    if overtime {
+        let ot = (game.time - limit as f64).max(0.0) as i64;
+        let bx = x + 154.;
+        c.ui.fill_round(bx, y + 15., 24., 12., 4., p.with_alpha(p.TEAM_RED_TEXT, 0.22));
+        c.ui.text_centered(
+            "OT",
+            bx + 12.,
+            paint::baseline(y + 15., 12., 9.),
+            9.,
+            p.TEAM_RED_TEXT,
+            true,
+        );
+        let clock = format!("+{:02}:{:02}", ot / 60, ot % 60);
+        c.ui.text_centered(
+            &clock,
+            x + 218.,
+            paint::baseline(y, h, 16.),
+            16.,
+            ink,
+            true,
+        );
     } else {
-        format!("{:02}:{:02}", (elapsed / 60) % 100, elapsed % 60)
-    };
-    let size = if overtime { 12. } else { 17. };
-    c.ui.text_centered(
-        &clock,
-        x + 184.,
-        paint::baseline(y, h, size),
-        size,
-        ink,
-        true,
-    );
+        let clock = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
+        c.ui.text_centered(
+            &clock,
+            x + 204.,
+            paint::baseline(y, h, 18.),
+            18.,
+            ink,
+            true,
+        );
+    }
 }
 
 fn draw_game_buttons(c: &mut Canvas, shell: &mut Shell) {
